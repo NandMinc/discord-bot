@@ -80,7 +80,13 @@ mod tests {
     #[test]
     fn reads_the_token_and_guild() {
         let config = Config::from_vars(vars(&[("DISCORD_TOKEN", "abc"), ("DEV_GUILD_ID", "123")])).unwrap();
-        assert_eq!(config, Config { token: "abc".into(), dev_guild: Some(123) });
+        assert_eq!(
+            config,
+            Config {
+                token: "abc".into(),
+                dev_guild: Some(123)
+            }
+        );
     }
 
     #[test]
@@ -92,13 +98,22 @@ mod tests {
     #[test]
     fn a_missing_or_blank_token_is_an_error() {
         assert_eq!(Config::from_vars(vars(&[])), Err(ConfigError::MissingToken));
-        assert_eq!(Config::from_vars(vars(&[("DISCORD_TOKEN", "  ")])), Err(ConfigError::MissingToken));
+        assert_eq!(
+            Config::from_vars(vars(&[("DISCORD_TOKEN", "  ")])),
+            Err(ConfigError::MissingToken)
+        );
     }
 
     #[test]
     fn values_are_trimmed_and_a_blank_guild_is_unset() {
         let config = Config::from_vars(vars(&[("DISCORD_TOKEN", " abc\n"), ("DEV_GUILD_ID", " ")])).unwrap();
-        assert_eq!(config, Config { token: "abc".into(), dev_guild: None });
+        assert_eq!(
+            config,
+            Config {
+                token: "abc".into(),
+                dev_guild: None
+            }
+        );
     }
 
     #[test]
@@ -111,7 +126,10 @@ mod tests {
 
     #[test]
     fn the_token_is_never_printed() {
-        let config = Config { token: "secret-token".into(), dev_guild: Some(1) };
+        let config = Config {
+            token: "secret-token".into(),
+            dev_guild: Some(1),
+        };
         assert!(!format!("{config:?}").contains("secret-token"));
         assert!(!ConfigError::MissingToken.to_string().contains("secret-token"));
     }

@@ -24,9 +24,13 @@ mod tests {
         assert!(!commands.is_empty());
         for command in &commands {
             let name = &command.name;
-            assert!((1..=32).contains(&name.chars().count()), "/{name}: names are 1 to 32 characters");
             assert!(
-                name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_'),
+                (1..=32).contains(&name.chars().count()),
+                "/{name}: names are 1 to 32 characters"
+            );
+            assert!(
+                name.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_'),
                 "/{name}: names are lowercase letters, digits, - and _"
             );
             let description = command.description.as_deref().unwrap_or("");

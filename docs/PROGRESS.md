@@ -15,11 +15,19 @@ Each PR updates its task's row and adds a log line.
 - **Dec 16:** The repo is public, like AW-Study, with Matt and Nathan as admins. Its way of working (issues labelled
   `agent-task`, claiming with the script, PRs either Claude may merge) is copied from AW-Study.
 
+- **Dec 16 (to confirm):** The bot is Rust + poise (on serenity) + tokio, slash commands only. Matt chose it;
+  Nathan confirms on PR #3. Details in `docs/DESIGN.md`.
+
 ## Log (newest first)
+
+- **Dec 16:** Rust scaffold (#2): `src/config.rs` (settings from the environment, token never printed), `/ping`,
+  a check that every command meets Discord's naming rules, and a Rust CI job (test, clippy, fmt).
 
 - **Dec 16:** Repo set up: CLAUDE.md, `tools/claim-task.mjs` (from AW-Study, its tests on Node's own runner), this
   board, and CI running `node --test`. The bot's stack isn't chosen yet.
 
 ## Gotchas worth knowing
 
-- None yet.
+- **`rust-version` is 1.88**, not 1.85: `main.rs` uses a let chain (`if let … && …`), stable only since 1.88.
+- **No local rustfmt?** CI's format step ends its log with a patch: save the lines from `diff --git` on and
+  `git apply` them.
