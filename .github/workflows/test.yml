@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
       # On failure, prints the fix as a patch: save it and `git apply` it if rustfmt isn't installed locally.
       - run: cargo fmt --check > /dev/null || { cargo fmt && git diff; exit 1; }
