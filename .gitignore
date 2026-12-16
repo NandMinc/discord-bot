@@ -1,0 +1,14 @@
+# Secrets: the bot token and anything else private stays out of git (CLAUDE.md, "Secrets")
+.env
+.env.*
+!.env.example
+
+# Dependencies and build output
+node_modules/
+dist/
+
+# Local data
+*.db
+*.sqlite
+*.log
+.DS_Store
