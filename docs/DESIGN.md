@@ -4,10 +4,12 @@ What the bot does and how it's built. Update this in the same PR when a decision
 
 ## What it does
 
-- `/roll [max]`: a random number from 1 to 100 (or to `max`, up to a billion), posted for everyone, pinging no one.
-  Per-friend luck is the `LUCK` table in `src/commands/roll.rs` (Discord user ID, then the number of extra rolls: positive
-  keeps the best, negative the worst, at most 5). Nathan wants that table public: friends finding it is part of the
-  joke. The dice are passed in, so tests use fixed rolls.
+- `/roll [n]`: a random number from 1 to 100 (or to `n`, up to a billion), posted for everyone, pinging no one:
+  "@user you rolled 57!". A double (two or more of the same digit: 11, 22, 333) gets "@user BOOM!! You rolled 77"
+  instead (#45). The people listed in `src/skew.md` (one Discord user ID per `- ` line) roll doubles 3 times as
+  often; each double, and each other number, stays equally likely. The list is public on purpose: friends finding it
+  is part of the joke. It's read at build time, so a change needs a deploy. It replaced #5's best-of-N `LUCK` table,
+  which was still empty. The dice are passed in, so tests use fixed rolls.
 - `/nickname [name]` (Manage Server by default): the bot's name in this server, or its own name again when left
   empty. Discord stores it, so there's nothing in the database. Needs the Change Nickname permission.
 - `/ping`: answers with the gateway latency, to prove that the setup works.
@@ -123,8 +125,8 @@ replies.
 - **Model:** `GEMINI_MODEL`, default `gemini-3.5-flash-lite`, at the model's own thinking default. Measured Dec 16
   with the real personality: Flash-Lite about 2 s a reply; gemini-3.6-flash 24 to 170 s on the free tier even with
   thinking off (Google's queue, not thinking), past the bot's 60 s timeout.
-- **Out of usage:** Gemini's daily quota resets at midnight Pacific. When a 429 names the daily quota, the bot says
-  "Out of AI usage for today" with the reset time (a Discord timestamp, shown in each reader's own zone) and makes
+- **Out of usage:** Gemini's daily quota resets at midnight Pacific. When a 429 names the daily quota, the bot (as
+  Hu Tao) says good night for the day, with the reset time (a Discord timestamp, shown in each reader's own zone) and makes
   no more calls until then. A per-minute 429 or a 5xx says "busy, try again in a minute". A 429 that names neither
   says "out of usage for now" without blocking the day. `GEMINI_DAILY_LIMIT`, when set, stops the bot by itself
   first. Pacific midnight is computed with the US daylight-saving rules (`src/ai/quota.rs`), no time-zone database.

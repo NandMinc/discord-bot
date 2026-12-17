@@ -79,10 +79,14 @@ impl<M: Model> Ai<M> {
     }
 }
 
-/// The message for an empty allowance. Discord shows `<t:…>` timestamps in each reader's own time zone.
+/// The message for an empty allowance: Hu Tao saying good night for the day, and when she's back. Discord shows
+/// `<t:…>` timestamps in each reader's own time zone.
 pub fn out_of_usage(resets_at: DateTime<Utc>) -> String {
     let t = resets_at.timestamp();
-    format!("Out of AI usage for today. It resets at midnight Pacific: <t:{t}:t>, <t:{t}:R>.")
+    format!(
+        "*Yawn~* That's all the chatter I've got in me today, so the director is closing up the parlor for the \
+         night. Good night, future patrons! I'll be back at <t:{t}:t> (<t:{t}:R>)."
+    )
 }
 
 /// What to tell the user for errors other than an empty allowance.
@@ -162,7 +166,11 @@ mod tests {
     async fn the_out_of_usage_message_gives_the_reset_time() {
         assert_eq!(utc("2026-12-17T08:00:00Z").timestamp(), RESET);
         let message = out_of_usage(utc("2026-12-17T08:00:00Z"));
-        assert!(message.starts_with("Out of AI usage for today."), "{message}");
+        assert!(
+            message.contains("Good night"),
+            "says good night in character: {message}"
+        );
+        assert!(message.contains(&format!("<t:{RESET}:t>")), "{message}");
         assert!(message.contains(&format!("<t:{RESET}:R>")), "{message}");
     }
 
