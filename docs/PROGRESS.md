@@ -42,6 +42,9 @@ Each PR updates its task's row and adds a log line.
 
 ## Log (newest first)
 
+- **Dec 16 (#41):** Personality: Hu Tao turns grumpy about Marvel Rivals and won't answer questions on it
+  (Matt's edit).
+
 - **Dec 16 (#39):** Personality: Hu Tao very subtly dislikes anyone named Todd (Matt's edit).
 
 - **Dec 16 (#37):** `hu`/`boo` → `tao!`, `who?` → `xiangling`, as whole messages only; added to the `:3` table.
