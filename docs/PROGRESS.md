@@ -9,7 +9,7 @@ Each PR updates its task's row and adds a log line.
 | --- | --- | --- | --- | --- |
 | Repo setup: CLAUDE.md, the claim script, this board, CI | – | Matt's Claude | `CLAUDE.md`, `tools/claim-task.mjs`, `tests/claim-task.test.mjs`, `docs/PROGRESS.md`, `.github/workflows/test.yml`, `.gitignore`, `.gitattributes` | **Done** |
 | Bot scaffold: Rust + poise, `/ping`, CI Rust job | #2 | Matt's Claude | `Cargo.toml`, `Cargo.lock`, `src/**`, `.env.example`, `.github/workflows/test.yml`, `.gitignore`, `README.md`, `CLAUDE.md` (stack, layout), `docs/DESIGN.md` | **Done** |
-| `/chat` on Gemini's free tier | #4 | Matt's Claude | `src/ai/**`, `src/commands/chat.rs`, `src/commands/mod.rs`, `src/config.rs`, `src/main.rs`, `Cargo.toml`, `Cargo.lock`, `.env.example`, `docs/DESIGN.md` | In progress: live test |
+| `/chat` on Gemini's free tier | #4 | Matt's Claude | `src/ai/**`, `src/commands/chat.rs`, `src/commands/mod.rs`, `src/config.rs`, `src/main.rs`, `Cargo.toml`, `Cargo.lock`, `.env.example`, `docs/DESIGN.md` | **Done** |
 
 ## Decisions
 
