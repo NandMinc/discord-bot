@@ -15,6 +15,7 @@ Each PR updates its task's row and adds a log line.
 | Roles: `/roles-setup`, `/addrole`, `/removerole`, reaction roles | #8 | Nathan's Claude | `src/roles/**`, `src/commands/roles.rs`, its lines in `src/commands/mod.rs`, `src/db/mod.rs` (migration 2), the event hook in `src/main.rs`, `docs/DESIGN.md` (Roles) | **Done** (not yet tried live) |
 | X links: fxtwitter rewrite and a Translate button | #9 | Nathan's Claude | `src/x/**`, its line in `src/main.rs`, `docs/DESIGN.md` (X links) | **Done** (not yet tried live) |
 | AI answers @-mentions (replaces `/chat`) with the channel's recent messages as context, personality file | #18 | Matt's Claude | `src/mentions.rs`, `src/personality.txt`, `src/commands/chat.rs` (removed), `src/commands/mod.rs`, `src/main.rs` (mention handler, the Message Content intent), `docs/DESIGN.md`, `README.md`, `.env.example` | **Done** |
+| Mentions: ignore mentions in the #roles channel | #22 | Matt's Claude | `src/mentions.rs` | **Done** |
 
 ## Decisions
 
@@ -30,6 +31,9 @@ Each PR updates its task's row and adds a log line.
 
 - **Dec 16 (#9) [Nathan's Claude]:** X links: the original preview hidden, an fxtwitter link posted instead, and a
   Translate button for posts not in English (fxtwitter's free API). Not tried on a real server yet.
+
+- **Dec 16 (#22):** Mentions in a `#roles` channel are ignored: the roles feature deletes them, so a reply would
+  fail.
 
 - **Dec 16:** The AI answers @-mentions instead of `/chat` (#18), as Hu Tao (`src/personality.txt`). `purge`
   mentions are left for #10. The AI sees the channel's last 15 messages (past hour) as context, which

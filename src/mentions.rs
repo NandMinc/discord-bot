@@ -14,6 +14,7 @@ use chrono::{DateTime, Duration, Utc};
 use poise::serenity_prelude as serenity;
 
 use crate::Data;
+use crate::db::Db;
 
 /// The AI's personality: plain text, built into the bot. Edit `src/personality.txt` and rebuild to change it.
 pub const PERSONALITY: &str = include_str!("personality.txt");
@@ -173,10 +174,25 @@ pub fn fit_discord(text: &str) -> String {
     shorten(text, DISCORD_LIMIT)
 }
 
+/// Whether the bot answers mentions in this channel: everywhere but a roles channel, where the roles feature
+/// deletes every message (#8), so a reply would point at a message that's gone. If the lookup fails, it answers.
+pub async fn answers_in(db: &Db, channel: u64) -> bool {
+    match db.call(move |c| crate::roles::is_roles_channel(c, channel)).await {
+        Ok(is_roles) => !is_roles,
+        Err(e) => {
+            eprintln!("Couldn't check for a roles channel: {e}");
+            true
+        }
+    }
+}
+
 /// Handles a new message: answers it if it mentions the bot.
 pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, data: &Data) -> serenity::Result<()> {
     let bot_id = ctx.cache.current_user().id;
     if message.author.bot || !message.mentions_user_id(bot_id) {
+        return Ok(());
+    }
+    if !answers_in(&data.db, message.channel_id.get()).await {
         return Ok(());
     }
     let mentioned: Vec<(u64, String)> = message
@@ -380,6 +396,19 @@ mod tests {
         assert_eq!(reply.chars().count(), DISCORD_LIMIT);
         assert!(reply.ends_with('…'));
         assert_eq!(fit_discord("short"), "short");
+    }
+
+    #[tokio::test]
+    async fn no_answers_in_the_roles_channel() {
+        let db = Db::in_memory();
+        db.call(|c| crate::roles::set_channel(c, 1, 500)).await.unwrap();
+        assert!(!answers_in(&db, 500).await, "the roles channel");
+        assert!(answers_in(&db, 501).await, "any other channel");
+    }
+
+    #[tokio::test]
+    async fn answers_everywhere_when_there_is_no_roles_channel() {
+        assert!(answers_in(&Db::in_memory(), 500).await);
     }
 
     #[test]
