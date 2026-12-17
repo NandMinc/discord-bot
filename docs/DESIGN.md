@@ -44,13 +44,17 @@ A `#roles` channel where people react to get roles. Nathan's rules (Dec 16):
 
 - **`/roles-setup`** (Administrator by default) makes `#roles` in the category it's run from, unless a `roles` channel already
   exists. Members can read it and click the existing reactions, but can't post or add new reactions there. Anything
-  posted there anyway (admins can) is deleted, and stray reactions on the list are removed. If the channel is
+  posted there anyway (admins can) is deleted (the bot keeps the list of roles channels in memory, so other
+  messages cost no database query), and stray reactions on the list are removed. If the channel is
   deleted, the roles are kept, and the next `/roles-setup` lists them again.
 - **`/addrole name emoji [colour]`** is for **anyone**. So it only ever **creates** a new role, with **no permissions**,
   mentionable: it's for @-ing a group. It never attaches an existing role, refuses a name the server already has (any
   case), allows 3 per person per hour, and one role per emoji per server. Colour: 12 named colours (autocomplete) or a
   hex code. A missing argument gets an explanation. Discord decides whether a Unicode emoji is real: if adding the
   reaction fails, the new role is deleted again.
+  The checks and a hold on the slot happen in one database step (`roles::reserve`), so two `/addrole`s sent at
+  the same moment can't both get past the limit (#24). The hold becomes the real row once Discord has made the role,
+  or is given back if anything fails. Holds left by a crash expire after 10 minutes.
 - **`/removerole role`** (Manage Roles by default) deletes a role `/addrole` made, and only those. Deleting such a role in
   Discord's own settings tidies the list too.
 - **Reacting** gives the role, removing the reaction takes it away. A message holds 20 roles (Discord's reaction

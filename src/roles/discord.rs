@@ -5,6 +5,9 @@
 //! The bot needs Manage Roles, Manage Channels, Manage Messages, Add Reactions and Read Message History, and can only
 //! give roles below its own (the roles it creates start at the bottom, so that holds unless someone moves them).
 
+use std::collections::HashSet;
+use std::sync::Mutex;
+
 use poise::serenity_prelude as serenity;
 use serenity::{
     ChannelId, ChannelType, CreateAllowedMentions, CreateChannel, CreateMessage, EditMessage, EditRole, GuildId,
@@ -47,6 +50,32 @@ fn reaction_type(emoji: &Emoji) -> ReactionType {
 /// The reaction for an emoji as stored (its display form).
 fn stored_reaction(display: &str) -> Option<ReactionType> {
     Emoji::parse(display).ok().map(|e| reaction_type(&e))
+}
+
+/// The roles channels, kept in memory so ordinary messages cost no database query (#24). Loaded from the database
+/// on first use and kept in step by `/roles-setup` and channel deletions.
+static CHANNELS: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
+
+async fn is_roles_channel(db: &Db, channel: u64) -> Result<bool, Error> {
+    if let Some(set) = CHANNELS.lock().unwrap_or_else(|p| p.into_inner()).as_ref() {
+        return Ok(set.contains(&channel));
+    }
+    let all: HashSet<u64> = db.call(|c| super::all_channels(c)).await?.into_iter().collect();
+    let found = all.contains(&channel);
+    *CHANNELS.lock().unwrap_or_else(|p| p.into_inner()) = Some(all);
+    Ok(found)
+}
+
+/// Records a change to the roles channels in the in-memory list (if it's loaded; otherwise the next load reads it).
+fn note_channel(added: Option<u64>, removed: Option<u64>) {
+    if let Some(set) = CHANNELS.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+        if let Some(id) = removed {
+            set.remove(&id);
+        }
+        if let Some(id) = added {
+            set.insert(id);
+        }
+    }
 }
 
 fn quiet() -> CreateAllowedMentions {
@@ -163,6 +192,7 @@ async fn try_setup(
     };
     let channel_id = channel.id.get();
     data.db.call(move |c| super::set_channel(c, guild, channel_id)).await?;
+    note_channel(Some(channel_id), known);
 
     // Post the heading, then any roles from an earlier roles channel that was deleted (if their role still exists).
     let first = post_message(http, &data.db, guild, channel.id).await?;
@@ -243,30 +273,64 @@ async fn try_add(
         Ok(name) => name,
         Err(why) => return Ok(format!("That name won't work: {why}.")),
     };
-    let key = emoji.key();
     let now = chrono::Utc::now().timestamp();
-    let (taken, recent) = data
-        .db
-        .call(move |c| {
-            Ok((
-                super::emoji_taken(c, guild, &key)?,
-                super::created_since(c, guild, user_id, now - 3600)?,
-            ))
-        })
-        .await?;
-    if taken {
-        return Ok(format!(
-            "{} is already used for a role here: pick another emoji.",
-            emoji.display()
-        ));
-    }
-    if super::rate_limited(recent) {
-        return Ok(format!(
-            "You've added {} roles in the last hour: try again later.",
-            super::MAX_ADDS_PER_HOUR
-        ));
-    }
 
+    // Check the emoji and the hourly limit and hold the slot, in one step (see `super::reserve`).
+    let wanted = emoji.clone();
+    let held = data
+        .db
+        .call(move |c| super::reserve(c, guild, user_id, &wanted, now))
+        .await?;
+    let placeholder = match held {
+        super::Reserved::Held(placeholder) => placeholder,
+        super::Reserved::EmojiTaken => {
+            return Ok(format!(
+                "{} is already used for a role here: pick another emoji.",
+                emoji.display()
+            ));
+        }
+        super::Reserved::RateLimited => {
+            return Ok(format!(
+                "You've added {} roles in the last hour: try again later.",
+                super::MAX_ADDS_PER_HOUR
+            ));
+        }
+    };
+
+    let result = create_reserved(http, data, guild_id, channel_id, placeholder, &name, colour, &emoji).await;
+    if !matches!(result, Ok(Created::Done(_))) {
+        // Anything short of a finished role gives the slot back.
+        let _ = data.db.call(move |c| super::cancel(c, placeholder)).await;
+    }
+    match result {
+        Ok(Created::Done(role_id)) => Ok(format!(
+            "Added <@&{role_id}>: react with {} in <#{channel}> to get it.",
+            emoji.display()
+        )),
+        Ok(Created::Refused(reply)) => Ok(reply),
+        Err(e) => Err(e),
+    }
+}
+
+enum Created {
+    Done(u64),
+    /// Discord said no (a permission, or an emoji it doesn't accept): the reply explains.
+    Refused(String),
+}
+
+/// The Discord half of `/addrole`, once the slot is held: the role, its reaction, then the stored row.
+#[allow(clippy::too_many_arguments)]
+async fn create_reserved(
+    http: &serenity::Http,
+    data: &Data,
+    guild_id: GuildId,
+    channel_id: ChannelId,
+    placeholder: i64,
+    name: &str,
+    colour: Option<u32>,
+    emoji: &Emoji,
+) -> Result<Created, Error> {
+    let guild = guild_id.get();
     // Where it goes: the first message with room, or a new one.
     let messages = data.db.call(move |c| super::messages(c, guild)).await?;
     let message_id = match super::message_with_room(&messages) {
@@ -276,7 +340,7 @@ async fn try_add(
 
     // The role itself: no permissions at all, mentionable. Created roles start at the bottom of the list.
     let mut builder = EditRole::new()
-        .name(&name)
+        .name(name)
         .permissions(Permissions::empty())
         .mentionable(true)
         .audit_log_reason("/addrole");
@@ -285,50 +349,41 @@ async fn try_add(
     }
     let role = match guild_id.create_role(http, builder).await {
         Ok(role) => role,
-        Err(e) => return Ok(discord_failed("create the role", &e)),
+        Err(e) => return Ok(Created::Refused(discord_failed("create the role", &e))),
     };
 
     // Discord decides whether the emoji is real. If it refuses, undo the role.
     if let Err(e) = channel_id
-        .create_reaction(http, MessageId::new(message_id), reaction_type(&emoji))
+        .create_reaction(http, MessageId::new(message_id), reaction_type(emoji))
         .await
     {
         let _ = guild_id.delete_role(http, role.id).await;
         eprintln!("roles: reaction {} refused: {e}", emoji.display());
-        return Ok(format!(
+        return Ok(Created::Refused(format!(
             "Discord didn't accept {} as a reaction, so no role was made. Use a standard emoji or one from this server.",
             emoji.display()
-        ));
+        )));
     }
 
     let role_id = role.id.get();
-    let stored = emoji.clone();
-    let inserted = data
+    let confirmed = data
         .db
-        .call(move |c| {
-            super::insert_role(
-                c,
-                &super::NewRole {
-                    role_id,
-                    guild_id: guild,
-                    message_id,
-                    emoji: &stored,
-                    created_by: user_id,
-                    created_at: now,
-                },
-            )
-        })
+        .call(move |c| super::confirm(c, placeholder, role_id, message_id))
         .await;
-    if let Err(e) = inserted {
-        // Another /addrole took the same emoji at the same moment: undo ours.
+    if !matches!(confirmed, Ok(true)) {
         let _ = guild_id.delete_role(http, role.id).await;
-        return Err(e.into());
+        let _ = channel_id
+            .delete_reaction_emoji(http, MessageId::new(message_id), reaction_type(emoji))
+            .await;
+        return match confirmed {
+            Err(e) => Err(e.into()),
+            Ok(_) => Ok(Created::Refused(
+                "That took too long and was cancelled: try again.".into(),
+            )),
+        };
     }
     refresh(http, &data.db, channel_id, message_id).await?;
-    Ok(format!(
-        "Added <@&{role_id}>: react with {} in <#{channel}> to get it.",
-        emoji.display()
-    ))
+    Ok(Created::Done(role_id))
 }
 
 /// `/removerole`. Only roles `/addrole` made. Returns the reply.
@@ -437,7 +492,7 @@ async fn handle(ctx: &serenity::Context, data: &Data, bot: UserId, event: &seren
                 return Ok(());
             }
             let channel = new_message.channel_id.get();
-            if data.db.call(move |c| super::is_roles_channel(c, channel)).await? {
+            if is_roles_channel(&data.db, channel).await? {
                 let _ = new_message.delete(http).await;
             }
         }
@@ -447,6 +502,7 @@ async fn handle(ctx: &serenity::Context, data: &Data, bot: UserId, event: &seren
         serenity::FullEvent::ChannelDelete { channel, .. } => {
             let id = channel.id.get();
             data.db.call(move |c| super::forget_channel(c, id)).await?;
+            note_channel(None, Some(id));
         }
         _ => {}
     }

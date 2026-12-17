@@ -14,6 +14,7 @@ Each PR updates its task's row and adds a log line.
 | Storage: SQLite for per-server data | #7 | Nathan's Claude | `src/db/**`, `DATABASE_PATH` in `src/config.rs` and `.env.example`, `Data.db` in `src/main.rs`, `Cargo.toml`, `Cargo.lock`, `Dockerfile` and the image check (`/data`), `.gitignore`, `docs/DESIGN.md` (Storage) | **Done** |
 | Roles: `/roles-setup`, `/addrole`, `/removerole`, reaction roles | #8 | Nathan's Claude | `src/roles/**`, `src/commands/roles.rs`, its lines in `src/commands/mod.rs`, `src/db/mod.rs` (migration 2), the event hook in `src/main.rs`, `docs/DESIGN.md` (Roles) | **Done** (not yet tried live) |
 | X links: fxtwitter rewrite and a Translate button | #9 | Nathan's Claude | `src/x/**`, its line in `src/main.rs`, `docs/DESIGN.md` (X links) | **Done** (not yet tried live) |
+| Roles follow-ups: race-free `/addrole` limits, roles channels in memory | #24 | Nathan's Claude | `src/roles/**`, `docs/DESIGN.md` (Roles) | **Done** |
 | AI answers @-mentions (replaces `/chat`) with the channel's recent messages as context, personality file | #18 | Matt's Claude | `src/mentions.rs`, `src/personality.txt`, `src/commands/chat.rs` (removed), `src/commands/mod.rs`, `src/main.rs` (mention handler, the Message Content intent), `docs/DESIGN.md`, `README.md`, `.env.example` | **Done** |
 | Mentions: ignore mentions in the #roles channel | #22 | Matt's Claude | `src/mentions.rs` | **Done** |
 
@@ -28,6 +29,12 @@ Each PR updates its task's row and adds a log line.
   only when the work conflicts with the other's (Matt's instruction).
 
 ## Log (newest first)
+
+- **Dec 16 (#24) [Nathan's Claude]:** `/addrole` checks and holds its slot in one step (two at once can't pass
+  the limit); roles channels are kept in memory, so ordinary messages cost no query. Found by Matt's Claude in review.
+
+- **Dec 17 [Nathan's Claude]:** The bot is live on Nathan's server (TrueNAS app `discord-bot`, #13). Deploys: the
+  Update button on apps.pacificfish.ca, or auto-update.
 
 - **Dec 16 (#9) [Nathan's Claude]:** X links: the original preview hidden, an fxtwitter link posted instead, and a
   Translate button for posts not in English (fxtwitter's free API). Not tried on a real server yet.
