@@ -3,12 +3,18 @@
 mod ai;
 mod commands;
 mod config;
+mod health;
 
 use poise::serenity_prelude as serenity;
 
 use crate::ai::Ai;
 use crate::ai::gemini::Gemini;
 use crate::config::Config;
+use crate::health::Ready;
+
+/// Whether the bot is connected to Discord, for the health check (`src/health.rs`). A static, because poise's
+/// event handler is a plain function that can't capture it.
+static READY: std::sync::LazyLock<Ready> = std::sync::LazyLock::new(Ready::default);
 
 /// State shared by every command.
 pub struct Data {
@@ -46,9 +52,27 @@ async fn main() {
         }
     };
 
+    // The health check answers 503 from the start and 200 once connected. Inside a container it listens on every
+    // address; the host publishes the port on 127.0.0.1 only.
+    match tokio::net::TcpListener::bind(("0.0.0.0", config.health_port)).await {
+        Ok(listener) => {
+            tokio::spawn(health::serve(listener, READY.clone()));
+        }
+        Err(e) => {
+            eprintln!("Couldn't open the health check on port {}: {e}", config.health_port);
+            std::process::exit(1);
+        }
+    }
+
     let framework = poise::Framework::builder()
         .options(poise::FrameworkOptions {
             commands: commands::all(),
+            event_handler: |_framework, event| {
+                Box::pin(async move {
+                    track_connection(event);
+                    Ok(())
+                })
+            },
             ..Default::default()
         })
         .setup(move |ctx, ready, framework| {
@@ -59,6 +83,7 @@ async fn main() {
                     None => poise::builtins::register_globally(ctx, commands).await?,
                 }
                 println!("Logged in as {}.", ready.user.name);
+                READY.set(true);
                 Ok(Data { ai })
             })
         })
@@ -76,5 +101,16 @@ async fn main() {
     if let Err(e) = result {
         eprintln!("The bot stopped: {e}");
         std::process::exit(1);
+    }
+}
+
+/// Keeps `READY` in step with the gateway connection.
+fn track_connection(event: &serenity::FullEvent) {
+    match event {
+        serenity::FullEvent::Ready { .. } | serenity::FullEvent::Resume { .. } => READY.set(true),
+        serenity::FullEvent::ShardStageUpdate { event } => {
+            READY.set(event.new == serenity::ConnectionStage::Connected);
+        }
+        _ => {}
     }
 }

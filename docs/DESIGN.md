@@ -43,6 +43,22 @@ builds, and tests have to avoid serenity's HTTP client, which is hard to fake (s
   question is capped at 1,000 characters and the reply at Discord's 2,000.
 - **Shape:** `ai::Model` is the one thing that calls out; `Ai::ask` holds the quota logic. Tests use a fake `Model`.
 
+## Hosting
+
+Runs on Nathan's TrueNAS home server as a container, deployed like Honed and Dailies (#13):
+
+- **The image** (`Dockerfile`): compiled in a Rust stage, run from `gcr.io/distroless/cc-debian12:nonroot` (no shell,
+  uid 65532). CI (`.github/workflows/test.yml`, job `image`) builds it on every PR and checks it runs read-only as
+  nonroot and never prints the token. On `main` it's pushed as `ghcr.io/nandminc/discord-bot:<commit>`, and
+  `publish` moves `:main` once the tests pass.
+- **Deploys:** the server's deploy script pulls `:main`, restarts the bot and checks **`GET /health`**
+  (`src/health.rs`): 200 while connected to Discord, 503 before that or after the connection drops, 404 for any
+  other path. It listens on `HEALTH_PORT` (default 8080). The server publishes it on 127.0.0.1 only. A version
+  that doesn't reach 200 within 2 minutes is rolled back.
+- **Secrets:** the server's `.env` holds `DISCORD_TOKEN` (and later `GEMINI_API_KEY`), put there by Nathan.
+- **Restarts end nothing important** (no state in memory yet), but a restart drops the gateway connection for a few
+  seconds.
+
 ## Testing
 
 Tests never talk to the real Discord, and CI holds no token (CLAUDE.md). So:
@@ -55,5 +71,4 @@ Tests never talk to the real Discord, and CI holds no token (CLAUDE.md). So:
 ## Open questions
 
 - Custom personalities (characters) for `/chat`: how they're chosen and stored.
-- Hosting: where it runs, and who puts the token there (Matt or Nathan, never a Claude).
 - Storage, if any feature needs it.

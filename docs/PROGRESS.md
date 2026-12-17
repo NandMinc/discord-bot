@@ -10,6 +10,7 @@ Each PR updates its task's row and adds a log line.
 | Repo setup: CLAUDE.md, the claim script, this board, CI | – | Matt's Claude | `CLAUDE.md`, `tools/claim-task.mjs`, `tests/claim-task.test.mjs`, `docs/PROGRESS.md`, `.github/workflows/test.yml`, `.gitignore`, `.gitattributes` | **Done** |
 | Bot scaffold: Rust + poise, `/ping`, CI Rust job | #2 | Matt's Claude | `Cargo.toml`, `Cargo.lock`, `src/**`, `.env.example`, `.github/workflows/test.yml`, `.gitignore`, `README.md`, `CLAUDE.md` (stack, layout), `docs/DESIGN.md` | **Done** |
 | `/chat` on Gemini's free tier | #4 | Matt's Claude | `src/ai/**`, `src/commands/chat.rs`, `src/commands/mod.rs`, `src/config.rs`, `src/main.rs`, `Cargo.toml`, `Cargo.lock`, `.env.example`, `docs/DESIGN.md` | **Done** |
+| Hosting: Docker image, CI publish, run on Nathan's server | #13 | Nathan's Claude | `Dockerfile`, `.dockerignore`, `src/health.rs`, the image jobs in `.github/workflows/test.yml`, `HEALTH_PORT` in `src/config.rs` and `.env.example`, its wiring in `src/main.rs`, `docs/DESIGN.md` (Hosting) | **Done** (repo side) |
 
 ## Decisions
 
@@ -22,6 +23,9 @@ Each PR updates its task's row and adds a log line.
   only when the work conflicts with the other's (Matt's instruction).
 
 ## Log (newest first)
+
+- **Dec 16 (#13) [Nathan's Claude]:** Hosting: `GET /health` (`src/health.rs`, `HEALTH_PORT`), the `Dockerfile`
+  (distroless, nonroot), and CI jobs `image` (built and checked on every PR) and `publish` (`:main` on ghcr.io).
 
 - **Dec 16 (#16):** CLAUDE.md: the "one person's OK is enough" rule from Decisions; new dependencies are named in
   their PR instead of agreed.
