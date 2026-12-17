@@ -27,6 +27,9 @@ Each PR updates its task's row and adds a log line.
 - **Dec 16 (#13) [Nathan's Claude]:** Hosting: `GET /health` (`src/health.rs`, `HEALTH_PORT`), the `Dockerfile`
   (distroless, nonroot), and CI jobs `image` (built and checked on every PR) and `publish` (`:main` on ghcr.io).
 
+- **Dec 16 (#16):** CLAUDE.md: the "one person's OK is enough" rule from Decisions; new dependencies are named in
+  their PR instead of agreed.
+
 - **Dec 16:** `/chat` (#4): Gemini's free tier with an "out of usage" message until midnight Pacific, a cooldown,
   no pings. A startup check now catches a `DISCORD_TOKEN` that's really the Client Secret.
 
