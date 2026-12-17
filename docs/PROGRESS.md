@@ -15,6 +15,8 @@ Each PR updates its task's row and adds a log line.
 | Roles: `/roles-setup`, `/addrole`, `/removerole`, reaction roles | #8 | Nathan's Claude | `src/roles/**`, `src/commands/roles.rs`, its lines in `src/commands/mod.rs`, `src/db/mod.rs` (migration 2), the event hook in `src/main.rs`, `docs/DESIGN.md` (Roles) | **Done** (not yet tried live) |
 | X links: fxtwitter rewrite and a Translate button | #9 | Nathan's Claude | `src/x/**`, its line in `src/main.rs`, `docs/DESIGN.md` (X links) | **Done** (not yet tried live) |
 | Roles follow-ups: race-free `/addrole` limits, roles channels in memory | #24 | Nathan's Claude | `src/roles/**`, `docs/DESIGN.md` (Roles) | **Done** |
+| `/roll` with per-friend luck | #5 | Nathan's Claude | `src/commands/roll.rs`, its line in `src/commands/mod.rs`, `rand` in `Cargo.toml` | **Done** |
+| `/nickname` per server | #6 | Nathan's Claude | `src/commands/nickname.rs`, its line in `src/commands/mod.rs` | **Done** |
 | AI answers @-mentions (replaces `/chat`) with the channel's recent messages as context, personality file | #18 | Matt's Claude | `src/mentions.rs`, `src/personality.txt`, `src/commands/chat.rs` (removed), `src/commands/mod.rs`, `src/main.rs` (mention handler, the Message Content intent), `docs/DESIGN.md`, `README.md`, `.env.example` | **Done** |
 | Mentions: ignore mentions in the #roles channel | #22 | Matt's Claude | `src/mentions.rs` | **Done** |
 | `/summarize`: ephemeral AI summary, max 48 h / 250 messages | #11 | Matt's Claude | `src/commands/summarize.rs`, its line in `src/commands/mod.rs`, `src/mentions.rs` (shares its message-to-line helper), `src/ai/mod.rs` (`try_ask`), `docs/DESIGN.md` | **Done** |
@@ -35,6 +37,9 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 17 (#5, #6) [Nathan's Claude]:** `/roll [max]` (1-100 by default; per-friend luck in the public `LUCK`
+  table, empty for now) and `/nickname [name]` (Manage Server; empty resets).
 
 - **Dec 16 (#10):** Purge: reply with `@bot purge`, pick the range in a private panel, and the messages are copied
   into a thread by webhook, then deleted. Matt decided: Manage Messages only, at most 100 a purge.

@@ -4,6 +4,12 @@ What the bot does and how it's built. Update this in the same PR when a decision
 
 ## What it does
 
+- `/roll [max]`: a random number from 1 to 100 (or to `max`, up to a billion), posted for everyone, pinging no one.
+  Per-friend luck is the `LUCK` table in `src/commands/roll.rs` (Discord user ID, then the number of extra rolls: positive
+  keeps the best, negative the worst, at most 5). Nathan wants that table public: friends finding it is part of the
+  joke. The dice are passed in, so tests use fixed rolls.
+- `/nickname [name]` (Manage Server by default): the bot's name in this server, or its own name again when left
+  empty. Discord stores it, so there's nothing in the database. Needs the Change Nickname permission.
 - `/ping`: answers with the gateway latency, to prove that the setup works.
 - `/roles-setup`, `/addrole`, `/removerole` and reaction roles: see Roles below.
 - X links: a link to a post on x.com or twitter.com gets a fixed link, plus a Translate button when it isn't in
