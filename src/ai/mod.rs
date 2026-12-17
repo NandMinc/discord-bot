@@ -54,20 +54,26 @@ impl<M: Model> Ai<M> {
     /// Asks the model, minding the quota, and returns what to show the user: the answer or why there isn't one.
     /// Every caller shares one daily quota, since Gemini counts it per Google project.
     pub async fn ask(&self, system: &str, prompt: &str, now: DateTime<Utc>) -> String {
+        self.try_ask(system, prompt, now).await.unwrap_or_else(|why| why)
+    }
+
+    /// Like [`Ai::ask`], but tells the answer (`Ok`) from the message saying why there isn't one (`Err`), for
+    /// callers that wrap the answer in something of their own.
+    pub async fn try_ask(&self, system: &str, prompt: &str, now: DateTime<Utc>) -> Result<String, String> {
         if let Err(out) = self.quota.lock().expect("quota lock").take(now) {
-            return out_of_usage(out.resets_at);
+            return Err(out_of_usage(out.resets_at));
         }
         match self.model.generate(system, prompt).await {
-            Ok(answer) => answer,
+            Ok(answer) => Ok(answer),
             Err(AiError::OutOfUsageToday) => {
                 self.quota.lock().expect("quota lock").mark_exhausted(now);
-                out_of_usage(next_reset(now))
+                Err(out_of_usage(next_reset(now)))
             }
             Err(e) => {
                 if let AiError::Unreachable(detail) | AiError::Failed(detail) = &e {
-                    eprintln!("/chat: {detail}");
+                    eprintln!("AI: {detail}");
                 }
-                explain(&e)
+                Err(explain(&e))
             }
         }
     }
@@ -189,6 +195,18 @@ mod tests {
             out_of_usage(utc("2026-12-17T08:00:00Z"))
         );
         assert_eq!(ai.model.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn try_ask_tells_an_answer_from_a_reason_there_is_none() {
+        let ai = Ai::new(Fake::new(Ok("A summary.")), Some(1));
+        assert_eq!(ai.try_ask("", "?", utc(NOW)).await, Ok("A summary.".to_owned()));
+        assert_eq!(
+            ai.try_ask("", "?", utc(NOW)).await,
+            Err(out_of_usage(utc("2026-12-17T08:00:00Z")))
+        );
+        let ai = Ai::new(Fake::new(Err(AiError::Busy)), None);
+        assert_eq!(ai.try_ask("", "?", utc(NOW)).await, Err(explain(&AiError::Busy)));
     }
 
     #[tokio::test]

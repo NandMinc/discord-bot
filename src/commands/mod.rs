@@ -5,6 +5,7 @@
 
 mod ping;
 mod roles;
+mod summarize;
 
 use crate::{Data, Error};
 
@@ -15,6 +16,7 @@ pub fn all() -> Vec<poise::Command<Data, Error>> {
         roles::roles_setup(),
         roles::addrole(),
         roles::removerole(),
+        summarize::summarize(),
     ]
 }
 
