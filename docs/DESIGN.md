@@ -5,6 +5,7 @@ What the bot does and how it's built. Update this in the same PR when a decision
 ## What it does
 
 - `/ping`: answers with the gateway latency, to prove that the setup works.
+- `/roles-setup`, `/addrole`, `/removerole` and reaction roles: see Roles below.
 - `/chat <message>`: asks Google Gemini, in a casual voice that is good at game recommendations (see AI below).
 
 ## Stack
@@ -32,6 +33,30 @@ builds, and tests have to avoid serenity's HTTP client, which is hard to fake (s
   counted in `PRAGMA user_version`: add a new entry for a new table, never edit one that has shipped. A database
   from a newer bot is refused rather than guessed at. WAL mode, so a crash can't corrupt it. Tests use
   `Db::in_memory()`.
+
+## Roles (#8)
+
+A `#roles` channel where people react to get roles. Nathan's rules (Dec 16):
+
+- **`/roles-setup`** (Administrator by default) makes `#roles` in the category it's run from, unless a `roles` channel already
+  exists. Members can read it and click the existing reactions, but can't post or add new reactions there. Anything
+  posted there anyway (admins can) is deleted, and stray reactions on the list are removed. If the channel is
+  deleted, the roles are kept, and the next `/roles-setup` lists them again.
+- **`/addrole name emoji [colour]`** is for **anyone**. So it only ever **creates** a new role, with **no permissions**,
+  mentionable: it's for @-ing a group. It never attaches an existing role, refuses a name the server already has (any
+  case), allows 3 per person per hour, and one role per emoji per server. Colour: 12 named colours (autocomplete) or a
+  hex code. A missing argument gets an explanation. Discord decides whether a Unicode emoji is real: if adding the
+  reaction fails, the new role is deleted again.
+- **`/removerole role`** (Manage Roles by default) deletes a role `/addrole` made, and only those. Deleting such a role in
+  Discord's own settings tidies the list too.
+- **Reacting** gives the role, removing the reaction takes it away. A message holds 20 roles (Discord's reaction
+  limit), and later ones go in a new message. Emoji are matched by ID for server emoji (so renaming one is fine) and
+  without the U+FE0F style selector for standard ones (❤ and ❤️ are the same).
+- **Code:** `src/roles/mod.rs` is the rules, the message text and the tables (migration 2), tested without Discord.
+  `src/roles/discord.rs` makes the calls, and `src/commands/roles.rs` holds the commands. The list never pings anyone:
+  role mentions go out with mentions turned off.
+- **Bot permissions:** Manage Roles, Manage Channels, Manage Messages, Add Reactions, Read Message History. It can
+  only give roles below its own, and new roles start at the bottom.
 
 ## AI (`/chat`)
 

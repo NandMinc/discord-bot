@@ -5,12 +5,19 @@
 
 mod chat;
 mod ping;
+mod roles;
 
 use crate::{Data, Error};
 
 /// Every command the bot registers with Discord.
 pub fn all() -> Vec<poise::Command<Data, Error>> {
-    vec![chat::chat(), ping::ping()]
+    vec![
+        chat::chat(),
+        ping::ping(),
+        roles::roles_setup(),
+        roles::addrole(),
+        roles::removerole(),
+    ]
 }
 
 #[cfg(test)]

@@ -16,6 +16,8 @@ const MIGRATIONS: &[&str] = &[
     // 1: nothing yet but the bookkeeping. Kept so the first real feature's tables are migration 2 and a database
     // made now upgrades cleanly.
     "SELECT 1;",
+    // 2: roles (#8).
+    crate::roles::MIGRATION,
 ];
 
 /// A handle to the database, cheap to clone.
