@@ -223,6 +223,10 @@ So, first: registration reads the existing global commands and keeps any Entry P
 sends, or registers command by command. Serenity 0.12 may have no type for it, so that request may need raw JSON.
 Test it on a **dev application** with Activities on before touching the server's.
 
+**Built (#32):** `src/register.rs` reads the global commands and sends the bot's own list plus any Entry Point
+command already there (its `id`, `type`, `handler` and the rest, without read-only fields). Without Activities the
+list is just the bot's, as before. Still to check live: a dev application with Activities on.
+
 ### Step 1: play Yagoodle inside Discord, alone (mostly Yagoodle's repo)
 
 - **Portal (the server's application):** Enable Activities. URL mappings: `/` → `yagoodle.pacificfish.ca`,

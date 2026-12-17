@@ -8,6 +8,7 @@ mod health;
 mod mentions;
 mod meow;
 mod purge;
+mod register;
 mod roles;
 mod x;
 
@@ -105,7 +106,7 @@ async fn main() {
                 let commands = &framework.options().commands;
                 match dev_guild {
                     Some(guild) => poise::builtins::register_in_guild(ctx, commands, guild).await?,
-                    None => poise::builtins::register_globally(ctx, commands).await?,
+                    None => register::register_globally(&ctx.http, commands).await?,
                 }
                 println!("Logged in as {}.", ready.user.name);
                 READY.set(true);
