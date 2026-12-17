@@ -202,8 +202,12 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
         .collect();
     let now = Utc::now();
     let reply = match route(&message.content, bot_id.get(), &mentioned) {
-        // #10 handles purge; until it lands, the mention is ignored.
-        Route::Purge => return Ok(()),
+        Route::Purge => {
+            if let Err(e) = crate::purge::discord::on_mention(ctx, message).await {
+                eprintln!("purge: {e}");
+            }
+            return Ok(());
+        }
         Route::Empty => "Mention me with a message and I'll answer!".to_owned(),
         Route::Ask(question) => match (&data.ai, data.cooldowns.take(message.author.id.get(), now)) {
             (_, Err(seconds)) => format!("Slow down! Ask me again in {seconds} s."),
