@@ -5,6 +5,11 @@ use poise::serenity_prelude as serenity;
 
 use crate::{Context, Error};
 
+/// `/chat`'s instructions for the model: its voice, and what it's good at.
+pub const CHAT_INSTRUCTIONS: &str = "You are a friendly, casual assistant in a Discord server for a group of friends. \
+You're especially good at recommending video games: use what the person says they like, suggest a few specific \
+games, and give a one-line reason for each. Keep every answer under 1,500 characters and use Discord markdown.";
+
 /// Discord's limit for a message.
 const DISCORD_LIMIT: usize = 2000;
 /// How much of the question to echo above the answer.
@@ -23,7 +28,7 @@ pub async fn chat(
         Some(ai) => {
             // Gemini can take longer than the 3 seconds Discord waits for a first response.
             ctx.defer().await?;
-            ai.ask(&message, chrono::Utc::now()).await
+            ai.ask(CHAT_INSTRUCTIONS, &message, chrono::Utc::now()).await
         }
     };
     // No mentions at all: whatever the model writes, a reply never pings anyone.

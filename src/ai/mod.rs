@@ -31,9 +31,10 @@ pub enum AiError {
     Failed(String),
 }
 
-/// Something that answers a question. Gemini in the bot; a fake in tests.
+/// Something that answers a question, following `system`: the instructions for its voice and its job (`/chat`
+/// and `/summarize` each pass their own). Gemini in the bot; a fake in tests.
 pub trait Model: Sync {
-    fn generate(&self, prompt: &str) -> impl Future<Output = Result<String, AiError>> + Send;
+    fn generate(&self, system: &str, prompt: &str) -> impl Future<Output = Result<String, AiError>> + Send;
 }
 
 /// A model and the day's quota.
@@ -51,11 +52,12 @@ impl<M: Model> Ai<M> {
     }
 
     /// Asks the model, minding the quota, and returns what to show the user: the answer or why there isn't one.
-    pub async fn ask(&self, prompt: &str, now: DateTime<Utc>) -> String {
+    /// Every caller shares one daily quota, since Gemini counts it per Google project.
+    pub async fn ask(&self, system: &str, prompt: &str, now: DateTime<Utc>) -> String {
         if let Err(out) = self.quota.lock().expect("quota lock").take(now) {
             return out_of_usage(out.resets_at);
         }
-        match self.model.generate(prompt).await {
+        match self.model.generate(system, prompt).await {
             Ok(answer) => answer,
             Err(AiError::OutOfUsageToday) => {
                 self.quota.lock().expect("quota lock").mark_exhausted(now);
@@ -115,7 +117,7 @@ mod tests {
     }
 
     impl Model for Fake {
-        fn generate(&self, _prompt: &str) -> impl Future<Output = Result<String, AiError>> + Send {
+        fn generate(&self, _system: &str, _prompt: &str) -> impl Future<Output = Result<String, AiError>> + Send {
             self.calls.fetch_add(1, Ordering::SeqCst);
             std::future::ready(self.result.clone())
         }
@@ -132,7 +134,22 @@ mod tests {
     #[tokio::test]
     async fn passes_the_answer_through() {
         let ai = Ai::new(Fake::new(Ok("Play Hades.")), None);
-        assert_eq!(ai.ask("?", utc(NOW)).await, "Play Hades.");
+        assert_eq!(ai.ask("", "?", utc(NOW)).await, "Play Hades.");
+    }
+
+    /// A model that answers with what it was given.
+    struct Echo;
+
+    impl Model for Echo {
+        fn generate(&self, system: &str, prompt: &str) -> impl Future<Output = Result<String, AiError>> + Send {
+            std::future::ready(Ok(format!("{system} | {prompt}")))
+        }
+    }
+
+    #[tokio::test]
+    async fn passes_the_instructions_and_question_to_the_model() {
+        let ai = Ai::new(Echo, None);
+        assert_eq!(ai.ask("Be a pirate.", "hi", utc(NOW)).await, "Be a pirate. | hi");
     }
 
     #[tokio::test]
@@ -146,9 +163,12 @@ mod tests {
     #[tokio::test]
     async fn when_gemini_runs_out_the_bot_says_so_and_stops_asking_until_midnight_pacific() {
         let ai = Ai::new(Fake::new(Err(AiError::OutOfUsageToday)), None);
-        assert_eq!(ai.ask("?", utc(NOW)).await, out_of_usage(utc("2026-12-17T08:00:00Z")));
         assert_eq!(
-            ai.ask("?", utc("2026-12-16T23:00:00Z")).await,
+            ai.ask("", "?", utc(NOW)).await,
+            out_of_usage(utc("2026-12-17T08:00:00Z"))
+        );
+        assert_eq!(
+            ai.ask("", "?", utc("2026-12-16T23:00:00Z")).await,
             out_of_usage(utc("2026-12-17T08:00:00Z"))
         );
         assert_eq!(
@@ -156,23 +176,26 @@ mod tests {
             1,
             "no second call to Gemini before the reset"
         );
-        ai.ask("?", utc("2026-12-17T08:00:01Z")).await;
+        ai.ask("", "?", utc("2026-12-17T08:00:01Z")).await;
         assert_eq!(ai.model.calls.load(Ordering::SeqCst), 2, "asks again after the reset");
     }
 
     #[tokio::test]
     async fn the_own_daily_limit_stops_before_gemini_is_called() {
         let ai = Ai::new(Fake::new(Ok("ok")), Some(1));
-        assert_eq!(ai.ask("?", utc(NOW)).await, "ok");
-        assert_eq!(ai.ask("?", utc(NOW)).await, out_of_usage(utc("2026-12-17T08:00:00Z")));
+        assert_eq!(ai.ask("", "?", utc(NOW)).await, "ok");
+        assert_eq!(
+            ai.ask("", "?", utc(NOW)).await,
+            out_of_usage(utc("2026-12-17T08:00:00Z"))
+        );
         assert_eq!(ai.model.calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
     async fn being_busy_does_not_block_the_rest_of_the_day() {
         let ai = Ai::new(Fake::new(Err(AiError::Busy)), None);
-        assert_eq!(ai.ask("?", utc(NOW)).await, explain(&AiError::Busy));
-        ai.ask("?", utc(NOW)).await;
+        assert_eq!(ai.ask("", "?", utc(NOW)).await, explain(&AiError::Busy));
+        ai.ask("", "?", utc(NOW)).await;
         assert_eq!(ai.model.calls.load(Ordering::SeqCst), 2);
     }
 
@@ -182,6 +205,6 @@ mod tests {
             Fake::new(Err(AiError::Failed("HTTP 400: internal detail".into()))),
             None,
         );
-        assert!(!ai.ask("?", utc(NOW)).await.contains("internal detail"));
+        assert!(!ai.ask("", "?", utc(NOW)).await.contains("internal detail"));
     }
 }

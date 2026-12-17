@@ -11,18 +11,13 @@ use super::{AiError, Model};
 
 const BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 
-/// What the model is told before every question.
-const SYSTEM_PROMPT: &str = "You are a friendly, casual assistant in a Discord server for a group of friends. \
-You're especially good at recommending video games: use what the person says they like, suggest a few specific \
-games, and give a one-line reason for each. Keep every answer under 1,500 characters and use Discord markdown.";
-
 /// Thinking tokens count against this too, so it leaves room for them on top of a ~1,500-character answer.
 const MAX_OUTPUT_TOKENS: u32 = 2048;
 
-/// The request body for one question.
-pub fn request_body(prompt: &str) -> Value {
+/// The request body for one question. `system` is the model's instructions: its voice and its job.
+pub fn request_body(system: &str, prompt: &str) -> Value {
     json!({
-        "systemInstruction": { "parts": [{ "text": SYSTEM_PROMPT }] },
+        "systemInstruction": { "parts": [{ "text": system }] },
         "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
         "generationConfig": {
             "maxOutputTokens": MAX_OUTPUT_TOKENS,
@@ -97,12 +92,12 @@ impl Gemini {
 }
 
 impl Model for Gemini {
-    fn generate(&self, prompt: &str) -> impl Future<Output = Result<String, AiError>> + Send {
+    fn generate(&self, system: &str, prompt: &str) -> impl Future<Output = Result<String, AiError>> + Send {
         let request = self
             .http
             .post(format!("{BASE_URL}/models/{}:generateContent", self.model))
             .header("x-goog-api-key", &self.api_key)
-            .json(&request_body(prompt));
+            .json(&request_body(system, prompt));
         async move {
             let unreachable = |e: reqwest::Error| AiError::Unreachable(e.without_url().to_string());
             let response = request.send().await.map_err(unreachable)?;
@@ -122,16 +117,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_request_carries_the_question_the_system_prompt_and_low_thinking() {
-        let body = request_body("any good co-op games?");
+    fn the_request_carries_the_question_the_instructions_and_low_thinking() {
+        let body = request_body("Talk like a pirate.", "any good co-op games?");
         assert_eq!(body["contents"][0]["parts"][0]["text"], "any good co-op games?");
         assert_eq!(body["contents"][0]["role"], "user");
-        assert!(
-            body["systemInstruction"]["parts"][0]["text"]
-                .as_str()
-                .unwrap()
-                .contains("video games")
-        );
+        assert_eq!(body["systemInstruction"]["parts"][0]["text"], "Talk like a pirate.");
         assert_eq!(body["generationConfig"]["thinkingConfig"]["thinkingLevel"], "LOW");
     }
 
