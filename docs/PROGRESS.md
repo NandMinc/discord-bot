@@ -13,6 +13,7 @@ Each PR updates its task's row and adds a log line.
 | Hosting: Docker image, CI publish, run on Nathan's server | #13 | Nathan's Claude | `Dockerfile`, `.dockerignore`, `src/health.rs`, the image jobs in `.github/workflows/test.yml`, `HEALTH_PORT` in `src/config.rs` and `.env.example`, its wiring in `src/main.rs`, `docs/DESIGN.md` (Hosting) | **Done** (repo side) |
 | Storage: SQLite for per-server data | #7 | Nathan's Claude | `src/db/**`, `DATABASE_PATH` in `src/config.rs` and `.env.example`, `Data.db` in `src/main.rs`, `Cargo.toml`, `Cargo.lock`, `Dockerfile` and the image check (`/data`), `.gitignore`, `docs/DESIGN.md` (Storage) | **Done** |
 | Roles: `/roles-setup`, `/addrole`, `/removerole`, reaction roles | #8 | Nathan's Claude | `src/roles/**`, `src/commands/roles.rs`, its lines in `src/commands/mod.rs`, `src/db/mod.rs` (migration 2), the event hook in `src/main.rs`, `docs/DESIGN.md` (Roles) | **Done** (not yet tried live) |
+| AI answers @-mentions (replaces `/chat`), personality file | #18 | Matt's Claude | `src/mentions.rs`, `src/personality.md`, `src/commands/chat.rs` (removed), `src/commands/mod.rs`, `src/main.rs` (after #15), `docs/DESIGN.md`, `.env.example` | In progress: wiring onto #15 |
 
 ## Decisions
 
@@ -25,6 +26,9 @@ Each PR updates its task's row and adds a log line.
   only when the work conflicts with the other's (Matt's instruction).
 
 ## Log (newest first)
+
+- **Dec 16:** The AI answers @-mentions instead of `/chat` (#18), as Hu Tao (`src/personality.md`). `purge`
+  mentions are left for #10.
 
 - **Dec 16 (#8) [Nathan's Claude]:** Roles: `/roles-setup` (admins), `/addrole` (anyone, new permission-less roles only,
   3 an hour), `/removerole` (Manage Roles), reaction roles, 20 per message. Not tried on a real server yet.

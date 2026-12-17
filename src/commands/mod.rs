@@ -3,7 +3,6 @@
 //! Keep each command's logic in plain functions (like `ping::reply`) and test those: tests never talk to the
 //! real Discord (CLAUDE.md, "Tests").
 
-mod chat;
 mod ping;
 mod roles;
 
@@ -12,7 +11,6 @@ use crate::{Data, Error};
 /// Every command the bot registers with Discord.
 pub fn all() -> Vec<poise::Command<Data, Error>> {
     vec![
-        chat::chat(),
         ping::ping(),
         roles::roles_setup(),
         roles::addrole(),

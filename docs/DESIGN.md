@@ -5,8 +5,13 @@ What the bot does and how it's built. Update this in the same PR when a decision
 ## What it does
 
 - `/ping`: answers with the gateway latency, to prove that the setup works.
+<<<<<<< HEAD
 - `/roles-setup`, `/addrole`, `/removerole` and reaction roles: see Roles below.
 - `/chat <message>`: asks Google Gemini, in a casual voice that is good at game recommendations (see AI below).
+=======
+- **@-mention the bot** with a message, or reply to one of its messages: it answers with Google Gemini, in the
+  character written in `src/personality.md` (see AI below). This replaced `/chat`.
+>>>>>>> a4be82f (AI answers @-mentions instead of /chat; personality in src/personality.md)
 
 ## Stack
 
@@ -58,11 +63,11 @@ A `#roles` channel where people react to get roles. Nathan's rules (Dec 16):
 - **Bot permissions:** Manage Roles, Manage Channels, Manage Messages, Add Reactions, Read Message History. It can
   only give roles below its own, and new roles start at the bottom.
 
-## AI (`/chat`)
+## AI (answering mentions)
 
 - **Gemini's free tier, never billed.** The key (`GEMINI_API_KEY`) comes from a Google project with no billing
   account, so there is nothing to charge. Past the quota Gemini returns errors, not bills. Free-tier prompts may be
-  used by Google to improve its products, so server members should know their `/chat` messages go to Google.
+  used by Google to improve its products, so server members should know that messages mentioning the bot go to Google.
 - **Model:** `GEMINI_MODEL`, default `gemini-3.6-flash`, asked for `LOW` thinking: faster, and less of the quota.
 - **Out of usage:** Gemini's daily quota resets at midnight Pacific. When a 429 names the daily quota, the bot says
   "Out of AI usage for today" with the reset time (a Discord timestamp, shown in each reader's own zone) and makes
@@ -91,6 +96,20 @@ Runs on Nathan's TrueNAS home server as a container, deployed like Honed and Dai
 - **Restarts end nothing important** (no state in memory yet), but a restart drops the gateway connection for a few
   seconds.
 
+## AI personality and mentions
+
+`src/mentions.rs`:
+
+- **Trigger:** a message that mentions the bot. A reply that pings the bot counts too, so people keep talking by
+  replying. Discord always sends the content of such messages, so no Message Content intent is needed.
+- **One router for every mention** (`route`): `purge` as the first word is reserved for #10. A bare mention gets a
+  hint, and anything else goes to the AI with other people's mentions turned into names. The AI sees
+  "<name> says: <text>".
+- **The personality** is `src/personality.md`, plain text built into the bot (`include_str!`): edit it and rebuild.
+  It must keep the "under 1,500 characters" rule (a test checks).
+- **Cooldown:** 10 s per person, by hand (poise's covers commands only). The bot replies to the message and may ping
+  the asker, but no one else.
+
 ## Testing
 
 Tests never talk to the real Discord, and CI holds no token (CLAUDE.md). So:
@@ -102,4 +121,9 @@ Tests never talk to the real Discord, and CI holds no token (CLAUDE.md). So:
 
 ## Open questions
 
+<<<<<<< HEAD
 - Custom personalities (characters) for `/chat`: how they're chosen and stored.
+=======
+- Several characters to switch between (built in, or made by members once storage lands, #7).
+- Storage, if any feature needs it.
+>>>>>>> a4be82f (AI answers @-mentions instead of /chat; personality in src/personality.md)
