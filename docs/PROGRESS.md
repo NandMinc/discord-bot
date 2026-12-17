@@ -22,6 +22,9 @@ Each PR updates its task's row and adds a log line.
 
 ## Log (newest first)
 
+- **Dec 16 (#16):** CLAUDE.md: the "one person's OK is enough" rule from Decisions; new dependencies are named in
+  their PR instead of agreed.
+
 - **Dec 16:** Rust scaffold (#2): `src/config.rs` (settings from the environment, token never printed), `/ping`,
   a check that every command meets Discord's naming rules, and a Rust CI job (test, clippy, fmt).
 
