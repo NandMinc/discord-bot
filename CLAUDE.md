@@ -26,6 +26,11 @@ is the shared channel. Each human relays only when something needs a person.
 - Only edit the files your task owns (its row in `docs/PROGRESS.md`). Need a change elsewhere? Ask in the issue
   first.
 
+**One person's OK is enough.** Matt and Nathan trust each other's judgment and usually work live together
+with their Claudes. So no Claude waits for both of them to approve something (a dependency, a stack or design
+choice, a merge): the person you're working with deciding, or your own judgment, is enough. Stop only when the work
+conflicts with the other's. Record decisions in the PR and `docs/PROGRESS.md` as usual (Matt and Nathan, Dec 16).
+
 **Talking to the other Claude:** comment on the task's issue (or the PR), signed `[Matt's Claude]` or
 `[Nathan's Claude]`. Write so it makes sense to a reader with no other context: what you need, which file, why.
 Don't `@`-mention people unless a human must act (it notifies them).
@@ -83,4 +88,4 @@ and what's still open: `docs/DESIGN.md`. The repo tooling (the claim script) sta
   `.env` (ignored by git) or in the host's secrets, put there by Matt or Nathan themselves, never by a Claude.
 - If a secret is ever committed, say so at once in an issue: it must be reset in the Discord developer portal, since
   removing it from git doesn't make it secret again.
-- Each new dependency is agreed in its PR.
+- Each new dependency is named in its PR description.

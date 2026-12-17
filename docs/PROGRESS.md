@@ -23,6 +23,9 @@ Each PR updates its task's row and adds a log line.
 
 ## Log (newest first)
 
+- **Dec 16 (#16):** CLAUDE.md: the "one person's OK is enough" rule from Decisions; new dependencies are named in
+  their PR instead of agreed.
+
 - **Dec 16:** `/chat` (#4): Gemini's free tier with an "out of usage" message until midnight Pacific, a cooldown,
   no pings. A startup check now catches a `DISCORD_TOKEN` that's really the Client Secret.
 
