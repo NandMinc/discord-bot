@@ -19,8 +19,9 @@ What the bot does and how it's built. Update this in the same PR when a decision
 - `/summarize since:<30m, 2h, 1d…>`: a Gemini summary of the channel's recent messages, only for you (see
   Summaries below).
 - **Reply to a message with `@bot purge`** to move it and what follows into a thread (see Purge below).
-- **`:3`** gets `:3` back (`src/meow.rs`, #27): only a message that is exactly `:3`, never from a bot, at most once
-  every 10 s per channel, and not in a roles channel.
+- **Call and response** (`src/meow.rs`): `:3` gets `:3` (#27); `hu` or `boo` gets `tao!` and `who?` gets
+  `xiangling` (#37). Only when that is the whole message (any case), never from a bot, each answer at most once every
+  10 s per channel, and not in a roles channel. More pairs go in `REPLIES`.
 
 ## Stack
 
