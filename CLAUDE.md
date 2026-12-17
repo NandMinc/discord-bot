@@ -60,6 +60,8 @@ and what's still open: `docs/DESIGN.md`. The repo tooling (the claim script) sta
 
 - `src/main.rs`: startup (reads the settings, registers the commands, connects). `src/config.rs`: the settings
   from the environment. `src/ai/`: Gemini (`gemini.rs`) and the daily quota (`quota.rs`).
+  `src/db/`: the SQLite storage and its migrations. `src/roles/`: reaction roles (the rules in `mod.rs`, the
+  Discord calls in `discord.rs`).
   `src/commands/`: one file per slash command, listed in `commands::all()`. Keep a
   command's logic in plain functions and test those, so tests never need Discord.
 - `tools/claim-task.mjs`: claiming an `agent-task` issue (above). `SIGNERS` maps each GitHub login to its Claude.

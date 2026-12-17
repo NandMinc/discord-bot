@@ -12,6 +12,7 @@ Each PR updates its task's row and adds a log line.
 | `/chat` on Gemini's free tier | #4 | Matt's Claude | `src/ai/**`, `src/commands/chat.rs`, `src/commands/mod.rs`, `src/config.rs`, `src/main.rs`, `Cargo.toml`, `Cargo.lock`, `.env.example`, `docs/DESIGN.md` | **Done** |
 | Hosting: Docker image, CI publish, run on Nathan's server | #13 | Nathan's Claude | `Dockerfile`, `.dockerignore`, `src/health.rs`, the image jobs in `.github/workflows/test.yml`, `HEALTH_PORT` in `src/config.rs` and `.env.example`, its wiring in `src/main.rs`, `docs/DESIGN.md` (Hosting) | **Done** (repo side) |
 | Storage: SQLite for per-server data | #7 | Nathan's Claude | `src/db/**`, `DATABASE_PATH` in `src/config.rs` and `.env.example`, `Data.db` in `src/main.rs`, `Cargo.toml`, `Cargo.lock`, `Dockerfile` and the image check (`/data`), `.gitignore`, `docs/DESIGN.md` (Storage) | **Done** |
+| Roles: `/roles-setup`, `/addrole`, `/removerole`, reaction roles | #8 | Nathan's Claude | `src/roles/**`, `src/commands/roles.rs`, its lines in `src/commands/mod.rs`, `src/db/mod.rs` (migration 2), the event hook in `src/main.rs`, `docs/DESIGN.md` (Roles) | **Done** (not yet tried live) |
 
 ## Decisions
 
@@ -24,6 +25,9 @@ Each PR updates its task's row and adds a log line.
   only when the work conflicts with the other's (Matt's instruction).
 
 ## Log (newest first)
+
+- **Dec 16 (#8) [Nathan's Claude]:** Roles: `/roles-setup` (admins), `/addrole` (anyone, new permission-less roles only,
+  3 an hour), `/removerole` (Manage Roles), reaction roles, 20 per message. Not tried on a real server yet.
 
 - **Dec 16 (#7) [Nathan's Claude]:** Storage: SQLite through `rusqlite` (bundled), `DATABASE_PATH`, migrations
   counted in `user_version`, `Data.db` with queries on the blocking pool. The image keeps it in `/data`.

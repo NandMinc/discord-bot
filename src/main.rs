@@ -5,6 +5,7 @@ mod commands;
 mod config;
 mod db;
 mod health;
+mod roles;
 
 use poise::serenity_prelude as serenity;
 
@@ -78,9 +79,10 @@ async fn main() {
     let framework = poise::Framework::builder()
         .options(poise::FrameworkOptions {
             commands: commands::all(),
-            event_handler: |_framework, event| {
+            event_handler: |framework, event| {
                 Box::pin(async move {
                     track_connection(event);
+                    roles::discord::on_event(framework, event).await;
                     Ok(())
                 })
             },
