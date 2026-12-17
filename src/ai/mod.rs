@@ -1,0 +1,187 @@
+//! The AI behind `/chat`: a model to ask (Gemini, or a fake in tests) and the day's quota.
+
+pub mod gemini;
+pub mod quota;
+
+use std::future::Future;
+use std::sync::Mutex;
+
+use chrono::{DateTime, Utc};
+
+use self::quota::{Quota, next_reset};
+
+/// Why a model gave no answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AiError {
+    /// Today's free quota is used up.
+    OutOfUsageToday,
+    /// Too many requests this minute, or the service is overloaded: try again shortly.
+    Busy,
+    /// Rate limited, but the reply didn't say which quota.
+    RateLimited,
+    /// The model refused (safety filters).
+    Blocked,
+    /// The model returned no text.
+    Empty,
+    /// The API key was refused.
+    KeyRejected,
+    /// The service couldn't be reached.
+    Unreachable(String),
+    /// Anything else, for the log.
+    Failed(String),
+}
+
+/// Something that answers a question. Gemini in the bot; a fake in tests.
+pub trait Model: Sync {
+    fn generate(&self, prompt: &str) -> impl Future<Output = Result<String, AiError>> + Send;
+}
+
+/// A model and the day's quota.
+pub struct Ai<M> {
+    pub model: M,
+    pub quota: Mutex<Quota>,
+}
+
+impl<M: Model> Ai<M> {
+    pub fn new(model: M, daily_limit: Option<u32>) -> Self {
+        Self {
+            model,
+            quota: Mutex::new(Quota::new(daily_limit)),
+        }
+    }
+
+    /// Asks the model, minding the quota, and returns what to show the user: the answer or why there isn't one.
+    pub async fn ask(&self, prompt: &str, now: DateTime<Utc>) -> String {
+        if let Err(out) = self.quota.lock().expect("quota lock").take(now) {
+            return out_of_usage(out.resets_at);
+        }
+        match self.model.generate(prompt).await {
+            Ok(answer) => answer,
+            Err(AiError::OutOfUsageToday) => {
+                self.quota.lock().expect("quota lock").mark_exhausted(now);
+                out_of_usage(next_reset(now))
+            }
+            Err(e) => {
+                if let AiError::Unreachable(detail) | AiError::Failed(detail) = &e {
+                    eprintln!("/chat: {detail}");
+                }
+                explain(&e)
+            }
+        }
+    }
+}
+
+/// The message for an empty allowance. Discord shows `<t:…>` timestamps in each reader's own time zone.
+pub fn out_of_usage(resets_at: DateTime<Utc>) -> String {
+    let t = resets_at.timestamp();
+    format!("Out of AI usage for today. It resets at midnight Pacific: <t:{t}:t>, <t:{t}:R>.")
+}
+
+/// What to tell the user for errors other than an empty allowance.
+fn explain(error: &AiError) -> String {
+    match error {
+        AiError::OutOfUsageToday => unreachable!("handled by the caller"),
+        AiError::Busy => "The AI is busy right now. Try again in a minute.",
+        AiError::RateLimited => {
+            "The AI is out of usage for now. Try again in a few minutes; the daily allowance resets at midnight \
+             Pacific."
+        }
+        AiError::Blocked => "The AI declined to answer that one.",
+        AiError::Empty => "The AI didn't come up with an answer. Try asking another way.",
+        AiError::KeyRejected => "The AI isn't working: Gemini refused the API key. Check GEMINI_API_KEY.",
+        AiError::Unreachable(_) | AiError::Failed(_) => "Something went wrong talking to the AI. Try again later.",
+    }
+    .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// A model that always gives the same result and counts its calls.
+    struct Fake {
+        result: Result<String, AiError>,
+        calls: AtomicU32,
+    }
+
+    impl Fake {
+        fn new(result: Result<&str, AiError>) -> Self {
+            Self {
+                result: result.map(str::to_owned),
+                calls: AtomicU32::new(0),
+            }
+        }
+    }
+
+    impl Model for Fake {
+        fn generate(&self, _prompt: &str) -> impl Future<Output = Result<String, AiError>> + Send {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(self.result.clone())
+        }
+    }
+
+    fn utc(s: &str) -> DateTime<Utc> {
+        s.parse().unwrap()
+    }
+
+    const NOW: &str = "2026-12-16T20:00:00Z";
+    /// Midnight Pacific after NOW, as a Unix timestamp.
+    const RESET: i64 = 1_797_494_400;
+
+    #[tokio::test]
+    async fn passes_the_answer_through() {
+        let ai = Ai::new(Fake::new(Ok("Play Hades.")), None);
+        assert_eq!(ai.ask("?", utc(NOW)).await, "Play Hades.");
+    }
+
+    #[tokio::test]
+    async fn the_out_of_usage_message_gives_the_reset_time() {
+        assert_eq!(utc("2026-12-17T08:00:00Z").timestamp(), RESET);
+        let message = out_of_usage(utc("2026-12-17T08:00:00Z"));
+        assert!(message.starts_with("Out of AI usage for today."), "{message}");
+        assert!(message.contains(&format!("<t:{RESET}:R>")), "{message}");
+    }
+
+    #[tokio::test]
+    async fn when_gemini_runs_out_the_bot_says_so_and_stops_asking_until_midnight_pacific() {
+        let ai = Ai::new(Fake::new(Err(AiError::OutOfUsageToday)), None);
+        assert_eq!(ai.ask("?", utc(NOW)).await, out_of_usage(utc("2026-12-17T08:00:00Z")));
+        assert_eq!(
+            ai.ask("?", utc("2026-12-16T23:00:00Z")).await,
+            out_of_usage(utc("2026-12-17T08:00:00Z"))
+        );
+        assert_eq!(
+            ai.model.calls.load(Ordering::SeqCst),
+            1,
+            "no second call to Gemini before the reset"
+        );
+        ai.ask("?", utc("2026-12-17T08:00:01Z")).await;
+        assert_eq!(ai.model.calls.load(Ordering::SeqCst), 2, "asks again after the reset");
+    }
+
+    #[tokio::test]
+    async fn the_own_daily_limit_stops_before_gemini_is_called() {
+        let ai = Ai::new(Fake::new(Ok("ok")), Some(1));
+        assert_eq!(ai.ask("?", utc(NOW)).await, "ok");
+        assert_eq!(ai.ask("?", utc(NOW)).await, out_of_usage(utc("2026-12-17T08:00:00Z")));
+        assert_eq!(ai.model.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn being_busy_does_not_block_the_rest_of_the_day() {
+        let ai = Ai::new(Fake::new(Err(AiError::Busy)), None);
+        assert_eq!(ai.ask("?", utc(NOW)).await, explain(&AiError::Busy));
+        ai.ask("?", utc(NOW)).await;
+        assert_eq!(ai.model.calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn errors_never_show_their_details_to_the_user() {
+        let ai = Ai::new(
+            Fake::new(Err(AiError::Failed("HTTP 400: internal detail".into()))),
+            None,
+        );
+        assert!(!ai.ask("?", utc(NOW)).await.contains("internal detail"));
+    }
+}
