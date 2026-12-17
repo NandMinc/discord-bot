@@ -112,8 +112,9 @@ async fn main() {
         })
         .build();
 
-    // Slash commands need no privileged intents.
-    let intents = serenity::GatewayIntents::non_privileged();
+    // Message Content (privileged: switched on in the developer portal, Bot > Privileged Gateway Intents) lets the
+    // bot read the channel's recent messages as context for the AI (`src/mentions.rs`).
+    let intents = serenity::GatewayIntents::non_privileged() | serenity::GatewayIntents::MESSAGE_CONTENT;
     let client = serenity::ClientBuilder::new(&config.token, intents)
         .framework(framework)
         .await;

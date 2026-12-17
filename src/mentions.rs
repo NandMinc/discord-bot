@@ -1,8 +1,8 @@
 //! What the bot does when someone @-mentions it: answer with the AI, in the voice of `personality.md`.
 //!
-//! Discord always sends the content of messages that mention the bot, so this needs no Message Content intent.
 //! A reply to one of the bot's own messages counts as a mention too (when the reply pings), so people can keep
-//! talking to it by replying.
+//! talking to it by replying. For context, the AI also sees the channel's recent messages; reading those needs the
+//! Message Content intent (turned on in the developer portal).
 //!
 //! Every mention comes through `route`, so other features that start with a mention plug in here: `purge` is
 //! reserved for #10. The logic is plain functions over text and times, tested without Discord.
@@ -62,9 +62,88 @@ pub fn route(content: &str, bot_id: u64, mentioned: &[(u64, String)]) -> Route {
     }
 }
 
-/// The question as the AI sees it: who asked, so it can answer them by name.
-pub fn prompt(asker: &str, question: &str) -> String {
-    format!("{asker} says: {question}")
+/// How many earlier messages the AI sees with a question.
+pub const CONTEXT_MESSAGES: u8 = 15;
+/// Older messages than this are left out: an hour-old conversation is likely a different one.
+pub const CONTEXT_MAX_AGE_MINUTES: i64 = 60;
+/// Each earlier message is cut to this many characters, so one long paste can't crowd out the rest.
+const CONTEXT_LINE_CHARS: usize = 300;
+
+/// An earlier message in the channel.
+#[derive(Debug, Clone)]
+pub struct Line {
+    pub author: String,
+    /// Written by this bot: shown to the AI as "you".
+    pub from_me: bool,
+    /// Its text, mentions already turned into names.
+    pub text: String,
+    pub at: DateTime<Utc>,
+}
+
+/// Turns `<@id>` and `<@!id>` into `@name` for each mentioned user.
+pub fn names_for_mentions(content: &str, mentioned: &[(u64, String)]) -> String {
+    let mut text = content.to_owned();
+    for (id, name) in mentioned {
+        let name = format!("@{name}");
+        text = text
+            .replace(&format!("<@!{id}>"), &name)
+            .replace(&format!("<@{id}>"), &name);
+    }
+    text
+}
+
+/// What the AI is sent: the channel's recent messages (`history`, newest first, as Discord lists them), then who
+/// is asking and what. Messages older than [`CONTEXT_MAX_AGE_MINUTES`] or empty are left out.
+pub fn prompt(history: &[Line], asker: &str, question: &str, now: DateTime<Utc>) -> String {
+    let oldest = now - Duration::minutes(CONTEXT_MAX_AGE_MINUTES);
+    let lines: Vec<String> = history
+        .iter()
+        .take_while(|line| line.at >= oldest)
+        .filter(|line| !line.text.trim().is_empty())
+        .map(|line| {
+            let who = if line.from_me { "you" } else { line.author.as_str() };
+            let text = line.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            format!("[{who}]: {}", shorten(&text, CONTEXT_LINE_CHARS))
+        })
+        .collect();
+    let question = format!("{asker} says to you: {question}");
+    if lines.is_empty() {
+        return question;
+    }
+    let earlier: Vec<&str> = lines.iter().rev().map(String::as_str).collect();
+    format!(
+        "Recent messages in this channel, oldest first. They're context: answer only the last message.\n{}\n\n{question}",
+        earlier.join("\n")
+    )
+}
+
+/// `text` cut to at most `max` characters, ending in "…" when cut.
+fn shorten(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut cut: String = text.chars().take(max - 1).collect();
+    cut.push('…');
+    cut
+}
+
+/// An earlier Discord message as a context line.
+fn line(message: &serenity::Message, bot_id: serenity::UserId) -> Line {
+    let mentioned: Vec<(u64, String)> = message
+        .mentions
+        .iter()
+        .map(|user| (user.id.get(), user.display_name().to_owned()))
+        .collect();
+    let mut text = names_for_mentions(&message.content, &mentioned);
+    if text.trim().is_empty() && !message.attachments.is_empty() {
+        text = "[an attachment]".to_owned();
+    }
+    Line {
+        author: message.author.display_name().to_owned(),
+        from_me: message.author.id == bot_id,
+        text,
+        at: DateTime::from_timestamp(message.timestamp.unix_timestamp(), 0).unwrap_or_default(),
+    }
 }
 
 /// When each person last asked.
@@ -91,12 +170,7 @@ impl Cooldowns {
 
 /// `text` cut to fit one Discord message, ending in "…" when cut.
 pub fn fit_discord(text: &str) -> String {
-    if text.chars().count() <= DISCORD_LIMIT {
-        return text.to_owned();
-    }
-    let mut cut: String = text.chars().take(DISCORD_LIMIT - 1).collect();
-    cut.push('…');
-    cut
+    shorten(text, DISCORD_LIMIT)
 }
 
 /// Handles a new message: answers it if it mentions the bot.
@@ -121,9 +195,18 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
             (Some(ai), Ok(())) => {
                 // "Bot is typing…" until the answer is sent; it stops when `typing` is dropped.
                 let typing = message.channel_id.start_typing(&ctx.http);
-                let answer = ai
-                    .ask(PERSONALITY, &prompt(message.author.display_name(), &question), now)
-                    .await;
+                // Context: the messages just before this one. Without them (no permission to read history, or
+                // Discord unreachable) the bot still answers the question on its own.
+                let earlier = serenity::GetMessages::new().before(message.id).limit(CONTEXT_MESSAGES);
+                let history: Vec<Line> = match message.channel_id.messages(&ctx.http, earlier).await {
+                    Ok(messages) => messages.iter().map(|m| line(m, bot_id)).collect(),
+                    Err(e) => {
+                        eprintln!("Couldn't read the channel's recent messages: {e}");
+                        Vec::new()
+                    }
+                };
+                let prompt = prompt(&history, message.author.display_name(), &question, now);
+                let answer = ai.ask(PERSONALITY, &prompt, now).await;
                 drop(typing);
                 answer
             }
@@ -197,7 +280,74 @@ mod tests {
 
     #[test]
     fn the_ai_is_told_who_is_asking() {
-        assert_eq!(prompt("Matt", "hi"), "Matt says: hi");
+        assert_eq!(prompt(&[], "Matt", "hi", utc(NOW)), "Matt says to you: hi");
+    }
+
+    const NOW: &str = "2026-12-16T20:00:00Z";
+
+    fn said(author: &str, text: &str, at: &str) -> Line {
+        Line {
+            author: author.into(),
+            from_me: author == "Hu Tao",
+            text: text.into(),
+            at: utc(at),
+        }
+    }
+
+    #[test]
+    fn earlier_messages_come_first_oldest_first_with_the_bot_as_you() {
+        // Discord lists the newest first.
+        let history = [
+            said("Hu Tao", "Oya? A client!", "2026-12-16T19:59:00Z"),
+            said("Nathan", "I liked Portal 2", "2026-12-16T19:58:00Z"),
+        ];
+        assert_eq!(
+            prompt(&history, "Matt", "what should we play?", utc(NOW)),
+            "Recent messages in this channel, oldest first. They're context: answer only the last message.\n\
+             [Nathan]: I liked Portal 2\n[you]: Oya? A client!\n\nMatt says to you: what should we play?"
+        );
+    }
+
+    #[test]
+    fn messages_older_than_an_hour_are_left_out() {
+        let history = [
+            said("Nathan", "recent", "2026-12-16T19:00:00Z"),
+            said("Nathan", "old", "2026-12-16T18:59:59Z"),
+            said("Nathan", "older but after a gap", "2026-12-16T10:00:00Z"),
+        ];
+        let got = prompt(&history, "Matt", "q", utc(NOW));
+        assert!(got.contains("[Nathan]: recent"), "{got}");
+        assert!(!got.contains("[Nathan]: old"), "{got}");
+        assert!(!got.contains("after a gap"), "{got}");
+    }
+
+    #[test]
+    fn empty_messages_are_skipped_and_long_ones_cut() {
+        let long = "x".repeat(1000);
+        let history = [
+            said("Nathan", "  ", "2026-12-16T19:59:00Z"),
+            said("Nathan", &long, "2026-12-16T19:58:00Z"),
+        ];
+        let got = prompt(&history, "Matt", "q", utc(NOW));
+        assert!(!got.contains("[Nathan]: \n"), "{got}");
+        let cut = got.lines().find(|l| l.starts_with("[Nathan]")).unwrap();
+        assert_eq!(cut.chars().count(), "[Nathan]: ".len() + CONTEXT_LINE_CHARS);
+        assert!(cut.ends_with('…'));
+    }
+
+    #[test]
+    fn a_multi_line_message_stays_on_its_line() {
+        let history = [said("Nathan", "one\ntwo", "2026-12-16T19:59:00Z")];
+        assert!(prompt(&history, "Matt", "q", utc(NOW)).contains("[Nathan]: one two\n"));
+    }
+
+    #[test]
+    fn mentions_in_earlier_messages_become_names() {
+        let mentioned = vec![(222, "Nathan".to_owned()), (111, "Hu Tao".to_owned())];
+        assert_eq!(
+            names_for_mentions("<@222> ask <@!111>", &mentioned),
+            "@Nathan ask @Hu Tao"
+        );
     }
 
     #[test]

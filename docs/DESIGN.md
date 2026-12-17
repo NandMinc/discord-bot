@@ -26,7 +26,8 @@ builds, and tests have to avoid serenity's HTTP client, which is hard to fake (s
 
 ## How it's built
 
-- **Slash commands only**, no prefix commands, so the bot needs no privileged intents (no Message Content).
+- **Slash commands and @-mentions**, no prefix commands. One privileged intent, **Message Content** (switched on in
+  the developer portal), so the AI can read the channel's recent messages as context. #9 and #11 need it too.
 - **Settings** come from the environment (`src/config.rs`): `DISCORD_TOKEN` (required) and `DEV_GUILD_ID`
   (optional). With `DEV_GUILD_ID` set, commands register in that server and appear at once. Without it, they
   register globally, which can take a while to show up. The token never appears in logs or errors.
@@ -103,10 +104,14 @@ Runs on Nathan's TrueNAS home server as a container, deployed like Honed and Dai
 `src/mentions.rs`:
 
 - **Trigger:** a message that mentions the bot. A reply that pings the bot counts too, so people keep talking by
-  replying. Discord always sends the content of such messages, so no Message Content intent is needed.
+  replying.
 - **One router for every mention** (`route`): `purge` as the first word is reserved for #10. A bare mention gets a
-  hint, and anything else goes to the AI with other people's mentions turned into names. The AI sees
-  "<name> says: <text>".
+  hint, and anything else goes to the AI with other people's mentions turned into names.
+- **Context:** the AI sees the channel's last 15 messages from the past hour (oldest first, each cut to 300
+  characters, its own as "you"), then "<name> says to you: <text>". That's one Discord call per question (the
+  bot needs Read Message History there; without it, it answers without context) and still one Gemini request.
+  **So when someone mentions the bot, the channel's recent messages go to Google too**, on the free tier, where
+  Google may use them: server members should know.
 - **The personality** is `src/personality.md`, plain text built into the bot (`include_str!`): edit it and rebuild.
   It must keep the "under 1,500 characters" rule (a test checks).
 - **Cooldown:** 10 s per person, by hand (poise's covers commands only). The bot replies to the message and may ping
