@@ -24,6 +24,7 @@ Each PR updates its task's row and adds a log line.
 | `/summarize`: ephemeral AI summary, max 48 h / 250 messages | #11 | Matt's Claude | `src/commands/summarize.rs`, its line in `src/commands/mod.rs`, `src/mentions.rs` (shares its message-to-line helper), `src/ai/mod.rs` (`try_ask`), `docs/DESIGN.md` | **Done** |
 | Reply `:3` to `:3` | #27 | Matt's Claude | `src/meow.rs`, its line in `src/main.rs`, `docs/DESIGN.md` | **Done** |
 | Purge: `@bot purge` moves a tangent into a thread | #10 | Matt's Claude | `src/purge/**`, the `Route::Purge` arm in `src/mentions.rs`, the handlers in `src/main.rs`, `docs/DESIGN.md` | **Done** (not yet tried live) |
+| Playable embeds for Instagram, TikTok, Reddit, Bluesky | #35 | Matt's Claude | `src/embeds/**`, its line in `src/main.rs`, `docs/DESIGN.md` | **Done** (not yet tried live) |
 
 ## Decisions
 
@@ -39,6 +40,9 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 16 (#35):** Instagram, TikTok, Reddit and Bluesky links get playable previews through fixer sites
+  (uuinstagram, tnktok, vxreddit, fxbsky), like X links. One constant per fixer, to swap when one dies.
 
 - **Dec 17 (#32) [Nathan's Claude]:** Global registration keeps Discord's Entry Point command (`src/register.rs`), so
   switching Activities on for `/yagoodle` can't break startup or delete it. Not yet tried with Activities on.
@@ -98,6 +102,9 @@ Each PR updates its task's row and adds a log line.
 
 ## Gotchas worth knowing
 
+- **Testing a fixer site:** fetch a real post with a Discord user agent
+  (`curl -A "Mozilla/5.0 (compatible; Discordbot/2.0)" …`) and look for `og:video` or `twitter:player`. A fixer's
+  home page answering proves nothing, and some (kkinstagram) answer a post with a redirect to the bare video.
 - **`rust-version` is 1.88**, not 1.85: `main.rs` uses a let chain (`if let … && …`), stable only since 1.88.
 - **`DISCORD_TOKEN` is the Bot tab's token** (Reset Token), about 70 characters in three dotted parts, not the
   OAuth2 Client Secret (32 characters). Discord answers the secret with a vague "invalid authentication"; the bot
