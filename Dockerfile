@@ -26,7 +26,10 @@ COPY --from=build /app/target/release/discord-bot /usr/local/bin/discord-bot
 ENV HEALTH_PORT=8080
 EXPOSE 8080
 
+# Per-server data (src/db/). The root is read-only, so the host mounts a writable folder at /data.
+ENV DATABASE_PATH=/data/bot.db
+
 # Settings (DISCORD_TOKEN and the rest, see .env.example) come from the host's environment, never the image.
-# Nothing is written at runtime, so the container can run read-only.
+# Nothing but /data is written at runtime, so the container can run read-only.
 USER nonroot
 ENTRYPOINT ["/usr/local/bin/discord-bot"]

@@ -3,6 +3,7 @@
 mod ai;
 mod commands;
 mod config;
+mod db;
 mod health;
 
 use poise::serenity_prelude as serenity;
@@ -20,6 +21,8 @@ static READY: std::sync::LazyLock<Ready> = std::sync::LazyLock::new(Ready::defau
 pub struct Data {
     /// Gemini and its quota, for `/chat`. `None` without a `GEMINI_API_KEY`.
     pub ai: Option<Ai<Gemini>>,
+    /// Per-server storage (`src/db/`).
+    pub db: db::Db,
 }
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Context<'a> = poise::Context<'a, Data, Error>;
@@ -49,6 +52,14 @@ async fn main() {
         None => {
             println!("No GEMINI_API_KEY: /chat will say AI isn't set up.");
             None
+        }
+    };
+
+    let db = match db::Db::open(&config.database_path) {
+        Ok(db) => db,
+        Err(e) => {
+            eprintln!("Couldn't open the database {}: {e}", config.database_path);
+            std::process::exit(1);
         }
     };
 
@@ -84,7 +95,7 @@ async fn main() {
                 }
                 println!("Logged in as {}.", ready.user.name);
                 READY.set(true);
-                Ok(Data { ai })
+                Ok(Data { ai, db })
             })
         })
         .build();
