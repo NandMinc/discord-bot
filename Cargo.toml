@@ -7,6 +7,9 @@ publish = false
 
 [dependencies]
 # Each dependency is agreed in its PR (CLAUDE.md, "Secrets").
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] } # Pacific midnight, for the quota
 dotenvy = "0.15.7"                                               # reads the local .env
 poise = "0.7.1"                                                  # slash commands, on serenity
+reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls"] } # calls Gemini
+serde_json = "1.0.157"                                           # Gemini's JSON
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] } # async runtime

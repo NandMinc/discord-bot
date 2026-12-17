@@ -332,8 +332,11 @@ dependencies = [
 name = "discord-bot"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "dotenvy",
  "poise",
+ "reqwest",
+ "serde_json",
  "tokio",
 ]
 
