@@ -119,7 +119,7 @@ pub fn prompt(history: &[Line], asker: &str, question: &str, now: DateTime<Utc>)
 }
 
 /// `text` cut to at most `max` characters, ending in "…" when cut.
-fn shorten(text: &str, max: usize) -> String {
+pub fn shorten(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_owned();
     }
@@ -128,8 +128,8 @@ fn shorten(text: &str, max: usize) -> String {
     cut
 }
 
-/// An earlier Discord message as a context line.
-fn line(message: &serenity::Message, bot_id: serenity::UserId) -> Line {
+/// A Discord message as a line of text for the AI (also used by `/summarize`).
+pub fn line(message: &serenity::Message, bot_id: serenity::UserId) -> Line {
     let mentioned: Vec<(u64, String)> = message
         .mentions
         .iter()
