@@ -1,14 +1,20 @@
 //! The bot: reads its settings, registers the slash commands and connects to Discord.
 
+mod ai;
 mod commands;
 mod config;
 
 use poise::serenity_prelude as serenity;
 
+use crate::ai::Ai;
+use crate::ai::gemini::Gemini;
 use crate::config::Config;
 
-/// State shared by every command. Empty for now.
-pub struct Data {}
+/// State shared by every command.
+pub struct Data {
+    /// Gemini and its quota, for `/chat`. `None` without a `GEMINI_API_KEY`.
+    pub ai: Option<Ai<Gemini>>,
+}
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Context<'a> = poise::Context<'a, Data, Error>;
 
@@ -29,6 +35,16 @@ async fn main() {
         }
     };
     let dev_guild = config.dev_guild.map(serenity::GuildId::new);
+    let ai = match config.gemini {
+        Some(gemini) => {
+            println!("/chat uses {}.", gemini.model);
+            Some(Ai::new(Gemini::new(gemini.api_key, gemini.model), gemini.daily_limit))
+        }
+        None => {
+            println!("No GEMINI_API_KEY: /chat will say AI isn't set up.");
+            None
+        }
+    };
 
     let framework = poise::Framework::builder()
         .options(poise::FrameworkOptions {
@@ -43,7 +59,7 @@ async fn main() {
                     None => poise::builtins::register_globally(ctx, commands).await?,
                 }
                 println!("Logged in as {}.", ready.user.name);
-                Ok(Data {})
+                Ok(Data { ai })
             })
         })
         .build();
