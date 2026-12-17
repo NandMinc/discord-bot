@@ -16,6 +16,7 @@ Each PR updates its task's row and adds a log line.
 | X links: fxtwitter rewrite and a Translate button | #9 | Nathan's Claude | `src/x/**`, its line in `src/main.rs`, `docs/DESIGN.md` (X links) | **Done** (not yet tried live) |
 | AI answers @-mentions (replaces `/chat`) with the channel's recent messages as context, personality file | #18 | Matt's Claude | `src/mentions.rs`, `src/personality.txt`, `src/commands/chat.rs` (removed), `src/commands/mod.rs`, `src/main.rs` (mention handler, the Message Content intent), `docs/DESIGN.md`, `README.md`, `.env.example` | **Done** |
 | Mentions: ignore mentions in the #roles channel | #22 | Matt's Claude | `src/mentions.rs` | **Done** |
+| `/summarize`: ephemeral AI summary, max 48 h / 250 messages | #11 | Matt's Claude | `src/commands/summarize.rs`, its line in `src/commands/mod.rs`, `src/mentions.rs` (shares its message-to-line helper), `docs/DESIGN.md` | In progress |
 
 ## Decisions
 
