@@ -340,6 +340,86 @@ pub fn emoji_taken(conn: &Connection, guild_id: u64, key: &str) -> rusqlite::Res
     )
 }
 
+/// Pending reservations older than this are from a run that stopped halfway (a crash or restart): they're cleared.
+pub const STALE_RESERVATION_SECS: i64 = 600;
+
+/// The outcome of [`reserve`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reserved {
+    /// The slot is held under this placeholder ID until [`confirm`] or [`cancel`].
+    Held(i64),
+    EmojiTaken,
+    RateLimited,
+}
+
+/// Checks the emoji and the hourly limit **and** holds the slot, in one transaction. `Db::call` runs one call at a
+/// time, so two `/addrole`s at once can't both pass: the second sees the first's reservation. A reservation is a row
+/// with a negative placeholder role ID and no message (so it's never listed or matched by a reaction).
+pub fn reserve(
+    conn: &mut Connection,
+    guild_id: u64,
+    user_id: u64,
+    emoji: &Emoji,
+    now: i64,
+) -> rusqlite::Result<Reserved> {
+    let tx = conn.transaction()?;
+    tx.execute(
+        "DELETE FROM reaction_roles WHERE role_id < 0 AND created_at <= ?1",
+        [now - STALE_RESERVATION_SECS],
+    )?;
+    if emoji_taken(&tx, guild_id, &emoji.key())? {
+        return Ok(Reserved::EmojiTaken);
+    }
+    if rate_limited(created_since(&tx, guild_id, user_id, now - 3600)?) {
+        return Ok(Reserved::RateLimited);
+    }
+    let placeholder: i64 = tx.query_row(
+        "SELECT MIN(COALESCE((SELECT MIN(role_id) FROM reaction_roles WHERE role_id < 0), 0), 0) - 1",
+        [],
+        |r| r.get(0),
+    )?;
+    tx.execute(
+        "INSERT INTO reaction_roles (role_id, guild_id, message_id, emoji, emoji_key, created_by, created_at)
+         VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6)",
+        params![
+            placeholder,
+            id(guild_id),
+            emoji.display(),
+            emoji.key(),
+            id(user_id),
+            now
+        ],
+    )?;
+    tx.commit()?;
+    Ok(Reserved::Held(placeholder))
+}
+
+/// Turns a reservation into the real role, on its message.
+pub fn confirm(conn: &Connection, placeholder: i64, role_id: u64, message_id: u64) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE reaction_roles SET role_id = ?2, message_id = ?3 WHERE role_id = ?1",
+        params![placeholder, id(role_id), id(message_id)],
+    )?;
+    Ok(changed == 1)
+}
+
+/// Gives up a reservation (creating the role failed).
+pub fn cancel(conn: &Connection, placeholder: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM reaction_roles WHERE role_id = ?1 AND role_id < 0",
+        [placeholder],
+    )?;
+    Ok(())
+}
+
+/// Every roles channel, for the in-memory list the message handler checks.
+pub fn all_channels(conn: &Connection) -> rusqlite::Result<Vec<u64>> {
+    let mut stmt = conn.prepare("SELECT channel_id FROM roles_channels")?;
+    stmt.query_map([], |r| r.get::<_, i64>(0).map(uid))?.collect()
+}
+
+/// A finished role row, written in one go (tests; real roles go through [`reserve`] and [`confirm`]).
+#[cfg(test)]
 pub struct NewRole<'a> {
     pub role_id: u64,
     pub guild_id: u64,
@@ -349,6 +429,7 @@ pub struct NewRole<'a> {
     pub created_at: i64,
 }
 
+#[cfg(test)]
 pub fn insert_role(conn: &Connection, role: &NewRole<'_>) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO reaction_roles (role_id, guild_id, message_id, emoji, emoji_key, created_by, created_at)
@@ -403,7 +484,8 @@ pub fn role(conn: &Connection, role_id: u64) -> rusqlite::Result<Option<Reaction
 /// All of a guild's roles, oldest first (for posting them again in a new channel).
 pub fn guild_roles(conn: &Connection, guild_id: u64) -> rusqlite::Result<Vec<ReactionRole>> {
     let mut stmt = conn.prepare(
-        "SELECT role_id, guild_id, message_id, emoji FROM reaction_roles WHERE guild_id = ?1 ORDER BY created_at, rowid",
+        "SELECT role_id, guild_id, message_id, emoji FROM reaction_roles WHERE guild_id = ?1 AND role_id > 0
+         ORDER BY created_at, rowid",
     )?;
     stmt.query_map([id(guild_id)], |r| {
         Ok(ReactionRole {
@@ -671,5 +753,91 @@ mod tests {
         assert_eq!(add_message(&conn, 1, 11, 200).unwrap(), 0, "positions start again at 0");
         move_role(&conn, 7, 200).unwrap();
         assert_eq!(role_for_reaction(&conn, 200, "u:🎮").unwrap(), Some(7));
+    }
+
+    #[test]
+    fn a_reservation_counts_at_once_so_a_burst_cant_pass_the_limit() {
+        let mut conn = db();
+        add(&conn, 1, 100, "🎮", 50, 1000);
+        add(&conn, 2, 100, "🎲", 50, 1001);
+        let (a, b) = (Emoji::parse("🎯").unwrap(), Emoji::parse("🎳").unwrap());
+        // The third is allowed and held; a fourth sent "at the same moment" sees it and is refused.
+        assert!(matches!(
+            reserve(&mut conn, 1, 50, &a, 1002).unwrap(),
+            Reserved::Held(_)
+        ));
+        assert_eq!(reserve(&mut conn, 1, 50, &b, 1002).unwrap(), Reserved::RateLimited);
+    }
+
+    #[test]
+    fn a_reserved_emoji_is_taken_for_everyone_else() {
+        let mut conn = db();
+        let e = Emoji::parse("🎮").unwrap();
+        assert!(matches!(
+            reserve(&mut conn, 1, 50, &e, 1000).unwrap(),
+            Reserved::Held(_)
+        ));
+        assert_eq!(reserve(&mut conn, 1, 51, &e, 1000).unwrap(), Reserved::EmojiTaken);
+    }
+
+    #[test]
+    fn confirm_makes_it_real_and_cancel_frees_the_slot() {
+        let mut conn = db();
+        set_channel(&mut conn, 1, 10).unwrap();
+        add_message(&conn, 1, 10, 100).unwrap();
+        let e = Emoji::parse("🎮").unwrap();
+        let Reserved::Held(p) = reserve(&mut conn, 1, 50, &e, 1000).unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            role_for_reaction(&conn, 100, "u:🎮").unwrap(),
+            None,
+            "not live until confirmed"
+        );
+        assert!(
+            guild_roles(&conn, 1).unwrap().is_empty(),
+            "reservations are never re-posted"
+        );
+        assert!(confirm(&conn, p, 7, 100).unwrap());
+        assert_eq!(role_for_reaction(&conn, 100, "u:🎮").unwrap(), Some(7));
+
+        let other = Emoji::parse("🎲").unwrap();
+        let Reserved::Held(q) = reserve(&mut conn, 1, 50, &other, 1001).unwrap() else {
+            panic!()
+        };
+        cancel(&conn, q).unwrap();
+        assert!(matches!(
+            reserve(&mut conn, 1, 51, &other, 1002).unwrap(),
+            Reserved::Held(_)
+        ));
+    }
+
+    #[test]
+    fn placeholders_are_unique_and_stale_ones_are_cleared() {
+        let mut conn = db();
+        let (a, b) = (Emoji::parse("🎮").unwrap(), Emoji::parse("🎲").unwrap());
+        let Reserved::Held(p) = reserve(&mut conn, 1, 50, &a, 1000).unwrap() else {
+            panic!()
+        };
+        let Reserved::Held(q) = reserve(&mut conn, 1, 51, &b, 1000).unwrap() else {
+            panic!()
+        };
+        assert!(p < 0 && q < 0 && p != q);
+        // A run that stopped halfway leaves a reservation: after STALE_RESERVATION_SECS it no longer blocks the emoji.
+        let later = 1000 + STALE_RESERVATION_SECS;
+        assert!(matches!(
+            reserve(&mut conn, 1, 52, &a, later).unwrap(),
+            Reserved::Held(_)
+        ));
+    }
+
+    #[test]
+    fn lists_every_roles_channel() {
+        let mut conn = db();
+        set_channel(&mut conn, 1, 10).unwrap();
+        set_channel(&mut conn, 2, 20).unwrap();
+        let mut all = all_channels(&conn).unwrap();
+        all.sort();
+        assert_eq!(all, vec![10, 20]);
     }
 }
