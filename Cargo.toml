@@ -9,4 +9,4 @@ publish = false
 # Each dependency is agreed in its PR (CLAUDE.md, "Secrets").
 dotenvy = "0.15.7"                                               # reads the local .env
 poise = "0.7.1"                                                  # slash commands, on serenity
-tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] } # async runtime
+tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] } # async runtime

@@ -1,0 +1,5 @@
+# Only Cargo.toml, Cargo.lock and src/ go into the image build. Keep secrets and build output out of the context.
+*
+!Cargo.toml
+!Cargo.lock
+!src/

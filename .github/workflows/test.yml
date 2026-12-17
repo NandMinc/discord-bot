@@ -28,3 +28,86 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       # On failure, prints the fix as a patch: save it and `git apply` it if rustfmt isn't installed locally.
       - run: cargo fmt --check > /dev/null || { cargo fmt && git diff; exit 1; }
+
+  # The image (Dockerfile), for Nathan's home server. Built and started locked down the way the server runs it
+  # (read-only, no capabilities, unprivileged) and checked; on main it's pushed under the commit, and publish moves
+  # :main once the tests pass. The server's deploy script pulls :main and checks GET /health (src/health.rs).
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Image names must be lowercase: NandMinc/discord-bot -> ghcr.io/nandminc/discord-bot
+      - id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: discord-bot:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # CI holds no real token (CLAUDE.md), so the bot can't log in here: check it starts locked down, runs as
+      # nonroot, and stops with a clear message that never shows the token. /health itself is tested in cargo test.
+      - name: Runs read-only as nonroot, and never prints the token
+        run: |
+          test "$(docker inspect --format '{{.Config.User}}' discord-bot:test)" = nonroot
+          lockdown="--read-only --cap-drop ALL --security-opt no-new-privileges"
+          set +e
+          docker run --rm $lockdown discord-bot:test > none.log 2>&1; code=$?
+          set -e
+          cat none.log
+          test "$code" = 1
+          grep -q "DISCORD_TOKEN is not set" none.log
+          set +e
+          timeout 60 docker run --rm $lockdown -e DISCORD_TOKEN=ci-fake-token-not-secret discord-bot:test > fake.log 2>&1; code=$?
+          set -e
+          cat fake.log
+          test "$code" = 1 # Discord refuses the fake token, and the bot exits instead of hanging
+          ! grep -q "ci-fake-token-not-secret" fake.log
+      - name: Push under the commit
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.name.outputs.image }}:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+
+  # Moves :main to this commit's image once the tests passed and the image was built and checked. A broken push
+  # never becomes :main.
+  publish:
+    needs: [test, rust, image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Move :main to this commit's image
+        run: docker buildx imagetools create -t "${{ needs.image.outputs.image }}:main" "${{ needs.image.outputs.image }}:${{ github.sha }}"
