@@ -183,6 +183,78 @@ message and everything after it move into a new public thread.
 - **The bot needs** Manage Messages, Manage Webhooks, Create Public Threads, Send Messages in Threads and Read
   Message History. It doesn't work inside a thread.
 
+## /yagoodle: Yagoodle as a Discord Activity (#12, plan)
+
+**Feasible, in three steps.** Discord's `/wordle` is an *Activity*: a web page Discord shows inside a call or
+channel, loaded through Discord's own proxy. Yagoodle (Matt's, github.com/EassunKim/yagoodle) is already a web page:
+an Express server plus plain JavaScript that calls its own server by relative paths (`/api/...`) and keeps progress
+in the browser. That is the easy case. The work is mostly Discord settings and small changes in Yagoodle, not this
+bot.
+
+How it fits together, from Discord's docs (checked Dec 17, 2026, docs.discord.com/developers/activities):
+
+- **One application.** The Activity belongs to the bot's own Discord application ("Enable Activities" in the
+  Developer Portal). Discord then adds an **Entry Point command**, named "Launch" by default. It can be renamed to
+  `yagoodle` (Edit Global Application Command). Its handler `DISCORD_LAUNCH_ACTIVITY` makes Discord open the
+  Activity and post a message in the channel by itself, so the bot needs no code to launch it.
+- **Everything goes through Discord's proxy.** The Activity is served at `https://<application id>.discordsays.com`.
+  Portal > Activities > URL Mappings maps `/` to `yagoodle.pacificfish.ca`, so Yagoodle's relative `/api/...` calls
+  work as they are. Any other host is **blocked by Discord's Content-Security-Policy** unless it has its own mapping.
+  Yagoodle uses two: Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`) and the Supabase storage host its
+  talent pictures come from (`*.supabase.co`, in `db/images.sql`).
+- **No sign-in needed to play.** `new DiscordSDK(clientId)` and `await discordSdk.ready()` are enough to run.
+  Discord sign-in (OAuth, with the application's client secret on a server) is only needed to know *who* is playing.
+- **Yagoodle sends no frame-blocking headers** (checked Dec 17: no `X-Frame-Options` or `frame-ancestors`), so
+  Discord can show it as it is.
+- **Platforms:** desktop and web by default. iOS and Android are switched on per platform in Portal > Activities >
+  Settings.
+
+### Step 0: keep the bot starting (this repo, before Activities are switched on)
+
+The bot registers its slash commands at every start by **replacing the whole global list** (poise's
+`register_globally`, a bulk overwrite). Once Activities are on, that list also holds the Entry Point command, which
+this bot doesn't define. Discord's docs don't say what a bulk overwrite without it does. Developers report that
+Discord refuses it, and either outcome is bad:
+
+- **Refused:** setup stops, `/health` never reaches 200, and every deploy rolls back.
+- **Accepted:** the overwrite deletes the Entry Point command, and `/yagoodle` with it.
+
+So, first: registration reads the existing global commands and keeps any Entry Point command (type 4) in the list it
+sends, or registers command by command. Serenity 0.12 may have no type for it, so that request may need raw JSON.
+Test it on a **dev application** with Activities on before touching the server's.
+
+### Step 1: play Yagoodle inside Discord, alone (mostly Yagoodle's repo)
+
+- **Portal (the server's application):** Enable Activities. URL mappings: `/` → `yagoodle.pacificfish.ca`,
+  `/supabase` → the Supabase storage host. Rename "Launch" to `yagoodle`. Turn on iOS and Android once the layout is
+  checked there.
+- **Yagoodle:**
+  - Load the Embedded App SDK and call `ready()`, only when running inside Discord. Discord adds a `frame_id` query
+    parameter, so the website itself stays unchanged. Yagoodle has no bundler, so the SDK's ES-module build would be
+    copied into `public/js`.
+  - Serve its font itself (M PLUS Rounded 1c, `woff2` files in `public/`) instead of from Google. CSS loads the font
+    files, and the SDK's `patchUrlMappings` only rewrites `fetch`, `XMLHttpRequest` and `WebSocket`, so a mapped Google
+    Fonts path would still miss them.
+  - In Discord, rewrite talent picture addresses from `https://<host>.supabase.co/...` to `/supabase/...`.
+- **Progress:** inside Discord the page's origin is `discordsays.com`, so its browser storage is separate from the
+  website's, and each person's streak in Discord starts fresh. That's acceptable for step 1.
+- **Done when:** `/yagoodle` opens the game in a test server's channel, and a full game plays on desktop with no
+  blocked requests in the browser console.
+
+### Step 2: the channel plays together (later; needs Discord sign-in)
+
+As with Wordle, the launch message would show who has played and their results. This needs Discord sign-in (the
+`identify` scope, with the client secret on Yagoodle's server to exchange the code) and a table of results per
+channel and day in Yagoodle's database. That table fits Matt's goal for Yagoodle, practising database design. The
+bot could also post a daily summary in the channel. To be planned once step 1 works.
+
+### Open questions
+
+- **Who can launch it?** The docs say launching a *non-distributed* Activity is limited to the app's developer team.
+  Check what "distributed" takes for an app used in a few private servers before promising it to friends.
+- **Which application?** The server's application, which also runs the bot, keeps `/yagoodle` beside the bot's
+  commands. A separate application just for the Activity avoids step 0 entirely.
+
 ## Testing
 
 Tests never talk to the real Discord, and CI holds no token (CLAUDE.md). So:
