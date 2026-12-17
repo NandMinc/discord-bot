@@ -10,6 +10,10 @@ What the bot does and how it's built. Update this in the same PR when a decision
   English: see X links below.
 - **@-mention the bot** with a message, or reply to one of its messages: it answers with Google Gemini, in the
   character written in `src/personality.txt` (see AI below). This replaced `/chat`.
+- `/summarize since:<30m, 2h, 1d…>`: a Gemini summary of the channel's recent messages, only for you (see
+  Summaries below).
+- **`:3`** gets `:3` back (`src/meow.rs`, #27): only a message that is exactly `:3`, never from a bot, at most once
+  every 10 s per channel, and not in a roles channel.
 
 ## Stack
 
@@ -138,6 +142,20 @@ Runs on Nathan's TrueNAS home server as a container, deployed like Honed and Dai
   It must keep the "under 1,500 characters" rule (a test checks).
 - **Cooldown:** 10 s per person, by hand (poise's covers commands only). The bot replies to the message and may ping
   the asker, but no one else.
+
+## Summaries (#11)
+
+`src/commands/summarize.rs`:
+
+- **How far back:** `since` takes amounts like `30m`, `2h`, `1d` or `1h30m` (default 2 h). A number needs a unit.
+  At most **48 h and 250 messages**, the newest (Nathan's limits): the reply says when it was cut.
+- **Only the asker sees it** (ephemeral), and it pings no one. A 30 s cooldown per person.
+- **It reads history in pages of 100** until it has passed the window's start, has 250, or the channel ends: at most
+  3 Discord calls, then one Gemini request (the transcript: oldest first, `[name]: text`, each cut to 500
+  characters). An empty window answers without asking Gemini.
+- **A plain summarizer**, not the personality: bullets by topic, who said what, under 1,500 characters. It shares
+  the daily allowance with mentions, so its "out of usage" message is the same (`Ai::try_ask`).
+- **The channel's messages go to Google**, as with mentions.
 
 ## Testing
 
