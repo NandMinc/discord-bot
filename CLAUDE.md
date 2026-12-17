@@ -40,17 +40,25 @@ pushes.
 
 ## Stack and commands
 
-Not chosen yet: Matt and Nathan decide the language and library, then record it in `docs/DESIGN.md` and here.
+Rust (stable, edition 2024) with [poise](https://docs.rs/poise) on serenity, and tokio. Slash commands only. Why,
+and what's still open: `docs/DESIGN.md`. The repo tooling (the claim script) stays in Node.
 
 | Command | What it does |
 | --- | --- |
-| `node --test` | The tests (Node's own runner; today only the claim script's) |
+| `cargo run` | Runs the bot (needs `DISCORD_TOKEN` in `.env`: see `.env.example`) |
+| `cargo test` | The bot's tests |
+| `cargo clippy --all-targets -- -D warnings` | Lints; CI fails on any warning |
+| `cargo fmt` | Formats (CI runs `cargo fmt --check`; when it fails, its log ends with a patch you can `git apply`) |
+| `node --test` | The claim script's tests (Node's own runner) |
 
 ## Layout
 
+- `src/main.rs`: startup (reads the settings, registers the commands, connects). `src/config.rs`: the settings
+  from the environment. `src/commands/`: one file per slash command, listed in `commands::all()`. Keep a
+  command's logic in plain functions and test those, so tests never need Discord.
 - `tools/claim-task.mjs`: claiming an `agent-task` issue (above). `SIGNERS` maps each GitHub login to its Claude.
   Tests in `tests/claim-task.test.mjs`.
-- `docs/PROGRESS.md`: the status board. `docs/DESIGN.md`: the design, once there is one.
+- `docs/PROGRESS.md`: the status board. `docs/DESIGN.md`: the design.
 - `.github/workflows/test.yml`: runs the tests on every PR and push to `main`.
 
 ## Rules

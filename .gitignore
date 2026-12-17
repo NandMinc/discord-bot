@@ -12,3 +12,6 @@ dist/
 *.sqlite
 *.log
 .DS_Store
+
+# Rust build output
+/target/
