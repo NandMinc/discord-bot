@@ -6,6 +6,8 @@ What the bot does and how it's built. Update this in the same PR when a decision
 
 - `/ping`: answers with the gateway latency, to prove that the setup works.
 - `/roles-setup`, `/addrole`, `/removerole` and reaction roles: see Roles below.
+- X links: a link to a post on x.com or twitter.com gets a fixed link, plus a Translate button when it isn't in
+  English: see X links below.
 - **@-mention the bot** with a message, or reply to one of its messages: it answers with Google Gemini, in the
   character written in `src/personality.txt` (see AI below). This replaced `/chat`.
 
@@ -59,6 +61,26 @@ A `#roles` channel where people react to get roles. Nathan's rules (Dec 16):
   role mentions go out with mentions turned off.
 - **Bot permissions:** Manage Roles, Manage Channels, Manage Messages, Add Reactions, Read Message History. It can
   only give roles below its own, and new roles start at the bottom.
+
+## X links (#9)
+
+Discord's own preview of an X post can't play video and shows one image. So when someone posts a link to a post
+(x.com, twitter.com, www./mobile., `/status/` or `/i/web/status/`), the bot:
+
+- **hides Discord's preview** of their message (suppressing embeds, which needs Manage Messages; their message stays),
+- **replies with the post through fxtwitter** (`https://fxtwitter.com/<user>/status/<id>`), which Discord previews with
+  playable video and every image. The reply pings no one. Up to 4 posts per message, each once.
+- **adds a Translate button** when X marks the post as not English (`lang` from fxtwitter's free API; codes like
+  `zxx`, `und` and `q*` mean there's no text to translate). Pressing it privately shows the English text from
+  `api.fxtwitter.com/i/status/<id>/en` (X's own translator, through fxtwitter; no key). The button's ID holds the post
+  number, so it keeps working after a restart.
+- **leaves alone** links in `<...>` (the poster asked for no preview), links in `||spoilers||`, and links already
+  through a fixer.
+
+Nathan's call (Dec 16): rewriting the link comes first. A post built by the bot itself (Components V2 media gallery)
+may come later, and translation was wanted before it. If fxtwitter's translation ever goes away, DeepL's free tier is
+the fallback. Code: `src/x/mod.rs` (finding links, the reply, reading the API, tested with saved answers),
+`src/x/discord.rs` (the calls).
 
 ## AI (answering mentions)
 

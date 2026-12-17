@@ -7,6 +7,7 @@ mod db;
 mod health;
 mod mentions;
 mod roles;
+mod x;
 
 use poise::serenity_prelude as serenity;
 
@@ -86,6 +87,7 @@ async fn main() {
                 Box::pin(async move {
                     track_connection(event);
                     roles::discord::on_event(framework, event).await;
+                    x::discord::on_event(framework, event).await;
                     if let serenity::FullEvent::Message { new_message } = event {
                         mentions::on_message(framework.serenity_context, new_message, framework.user_data).await?;
                     }
