@@ -19,12 +19,9 @@ pub fn request_body(system: &str, prompt: &str) -> Value {
     json!({
         "systemInstruction": { "parts": [{ "text": system }] },
         "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
-        "generationConfig": {
-            "maxOutputTokens": MAX_OUTPUT_TOKENS,
-            // Low thinking: faster replies and fewer tokens. Every Gemini 3 model supports "LOW"; "MINIMAL" is
-            // not on gemini-3.8-flash.
-            "thinkingConfig": { "thinkingLevel": "LOW" },
-        },
+        // No thinking level: each model keeps its own default, which for the default Flash-Lite is the lowest
+        // ("minimal"). Asking for a level some model lacks is an error (gemini-3.8-flash has no "minimal").
+        "generationConfig": { "maxOutputTokens": MAX_OUTPUT_TOKENS },
     })
 }
 
@@ -117,12 +114,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_request_carries_the_question_the_instructions_and_low_thinking() {
+    fn the_request_carries_the_question_and_the_instructions_and_leaves_thinking_to_the_model() {
         let body = request_body("Talk like a pirate.", "any good co-op games?");
         assert_eq!(body["contents"][0]["parts"][0]["text"], "any good co-op games?");
         assert_eq!(body["contents"][0]["role"], "user");
         assert_eq!(body["systemInstruction"]["parts"][0]["text"], "Talk like a pirate.");
-        assert_eq!(body["generationConfig"]["thinkingConfig"]["thinkingLevel"], "LOW");
+        assert!(body["generationConfig"].get("thinkingConfig").is_none());
     }
 
     #[test]

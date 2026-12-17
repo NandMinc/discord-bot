@@ -59,5 +59,7 @@ Each PR updates its task's row and adds a log line.
   now says what's wrong at startup.
 - **Google's docs don't show the body of a Gemini 429**, so `classify_error` looks for the quota's name anywhere in
   it. If a live 429 doesn't match, add its wording to `src/ai/gemini.rs` with a test.
+- **Free-tier Gemini 3.6 Flash is very slow** (24 to 170 s a reply on Dec 16, even with thinking off), past the
+  bot's 60 s timeout. Flash-Lite answers in about 2 s, so it's the default. Time a model before switching to it.
 - **No local rustfmt?** CI's format step ends its log with a patch: save the lines from `diff --git` on and
   `git apply` them.

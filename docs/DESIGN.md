@@ -68,7 +68,9 @@ A `#roles` channel where people react to get roles. Nathan's rules (Dec 16):
 - **Gemini's free tier, never billed.** The key (`GEMINI_API_KEY`) comes from a Google project with no billing
   account, so there is nothing to charge. Past the quota Gemini returns errors, not bills. Free-tier prompts may be
   used by Google to improve its products, so server members should know that messages mentioning the bot go to Google.
-- **Model:** `GEMINI_MODEL`, default `gemini-3.6-flash`, asked for `LOW` thinking: faster, and less of the quota.
+- **Model:** `GEMINI_MODEL`, default `gemini-3.5-flash-lite`, at the model's own thinking default. Measured Dec 16
+  with the real personality: Flash-Lite about 2 s a reply; gemini-3.6-flash 24 to 170 s on the free tier even with
+  thinking off (Google's queue, not thinking), past the bot's 60 s timeout.
 - **Out of usage:** Gemini's daily quota resets at midnight Pacific. When a 429 names the daily quota, the bot says
   "Out of AI usage for today" with the reset time (a Discord timestamp, shown in each reader's own zone) and makes
   no more calls until then. A per-minute 429 or a 5xx says "busy, try again in a minute". A 429 that names neither
