@@ -14,7 +14,7 @@ setup works.
   function with `#[poise::command(slash_command)]`; its doc comment becomes its description in Discord.
 - **tokio**: the async runtime. **dotenvy**: reads a local `.env` in development.
 
-Chosen by Matt (Dec 16), to be confirmed by Nathan on PR #3. Why Rust over discord.js: the compiler catches most
+Chosen by Matt and Nathan (Dec 16). Why Rust over discord.js: the compiler catches most
 mistakes before the bot runs, and it ships as one small binary that's cheap to host. What it costs: slow first
 builds, and tests have to avoid serenity's HTTP client, which is hard to fake (see Testing).
 

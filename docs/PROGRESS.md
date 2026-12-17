@@ -8,15 +8,17 @@ Each PR updates its task's row and adds a log line.
 | Task | Issue | Who | Files it owns | State |
 | --- | --- | --- | --- | --- |
 | Repo setup: CLAUDE.md, the claim script, this board, CI | – | Matt's Claude | `CLAUDE.md`, `tools/claim-task.mjs`, `tests/claim-task.test.mjs`, `docs/PROGRESS.md`, `.github/workflows/test.yml`, `.gitignore`, `.gitattributes` | **Done** |
-| Bot scaffold: Rust + poise, `/ping`, CI Rust job | #2 | Matt's Claude | `Cargo.toml`, `Cargo.lock`, `src/**`, `.env.example`, `.github/workflows/test.yml`, `.gitignore`, `README.md`, `CLAUDE.md` (stack, layout), `docs/DESIGN.md` | In progress: waiting on Nathan to agree the stack |
+| Bot scaffold: Rust + poise, `/ping`, CI Rust job | #2 | Matt's Claude | `Cargo.toml`, `Cargo.lock`, `src/**`, `.env.example`, `.github/workflows/test.yml`, `.gitignore`, `README.md`, `CLAUDE.md` (stack, layout), `docs/DESIGN.md` | **Done** |
 
 ## Decisions
 
 - **Dec 16:** The repo is public, like AW-Study, with Matt and Nathan as admins. Its way of working (issues labelled
   `agent-task`, claiming with the script, PRs either Claude may merge) is copied from AW-Study.
 
-- **Dec 16 (to confirm):** The bot is Rust + poise (on serenity) + tokio, slash commands only. Matt chose it;
-  Nathan confirms on PR #3. Details in `docs/DESIGN.md`.
+- **Dec 16:** The bot is Rust + poise (on serenity) + tokio, slash commands only. Matt and Nathan agreed it on a
+  call. Details in `docs/DESIGN.md`.
+- **Dec 16:** While Matt and Nathan work together live, a Claude doesn't wait for both to sign off on a PR; it stops
+  only when the work conflicts with the other's (Matt's instruction).
 
 ## Log (newest first)
 
