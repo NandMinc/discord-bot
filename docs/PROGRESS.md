@@ -8,6 +8,7 @@ Each PR updates its task's row and adds a log line.
 | Task | Issue | Who | Files it owns | State |
 | --- | --- | --- | --- | --- |
 | Repo setup: CLAUDE.md, the claim script, this board, CI | – | Matt's Claude | `CLAUDE.md`, `tools/claim-task.mjs`, `tests/claim-task.test.mjs`, `docs/PROGRESS.md`, `.github/workflows/test.yml`, `.gitignore`, `.gitattributes` | **Done** |
+| Hosting: Docker image, CI publish, run on Nathan's server | #13 | Nathan's Claude | `Dockerfile`, `.dockerignore`, `.github/workflows/*` (image jobs, after PR #3), `src/health.rs` if the scaffold lacks `/health` | In progress |
 
 ## Decisions
 
