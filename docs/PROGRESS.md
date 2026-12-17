@@ -19,6 +19,7 @@ Each PR updates its task's row and adds a log line.
 | Mentions: ignore mentions in the #roles channel | #22 | Matt's Claude | `src/mentions.rs` | **Done** |
 | `/summarize`: ephemeral AI summary, max 48 h / 250 messages | #11 | Matt's Claude | `src/commands/summarize.rs`, its line in `src/commands/mod.rs`, `src/mentions.rs` (shares its message-to-line helper), `src/ai/mod.rs` (`try_ask`), `docs/DESIGN.md` | **Done** |
 | Reply `:3` to `:3` | #27 | Matt's Claude | `src/meow.rs`, its line in `src/main.rs`, `docs/DESIGN.md` | **Done** |
+| Purge: `@bot purge` moves a tangent into a thread | #10 | Matt's Claude | `src/purge/**`, the `Route::Purge` arm in `src/mentions.rs`, the handlers in `src/main.rs`, `docs/DESIGN.md` | **Done** (not yet tried live) |
 
 ## Decisions
 
@@ -30,7 +31,13 @@ Each PR updates its task's row and adds a log line.
 - **Dec 16:** While Matt and Nathan work together live, a Claude doesn't wait for both to sign off on a PR; it stops
   only when the work conflicts with the other's (Matt's instruction).
 
+- **Dec 16 (#10):** Purge is for members with Manage Messages only, and moves at most 100 messages at a time
+  (Matt).
+
 ## Log (newest first)
+
+- **Dec 16 (#10):** Purge: reply with `@bot purge`, pick the range in a private panel, and the messages are copied
+  into a thread by webhook, then deleted. Matt decided: Manage Messages only, at most 100 a purge.
 
 - **Dec 16 (#24) [Nathan's Claude]:** `/addrole` checks and holds its slot in one step (two at once can't pass
   the limit); roles channels are kept in memory, so ordinary messages cost no query. Found by Matt's Claude in review.

@@ -7,6 +7,7 @@ mod db;
 mod health;
 mod mentions;
 mod meow;
+mod purge;
 mod roles;
 mod x;
 
@@ -89,6 +90,7 @@ async fn main() {
                     track_connection(event);
                     roles::discord::on_event(framework, event).await;
                     x::discord::on_event(framework, event).await;
+                    purge::discord::on_event(framework, event).await;
                     if let serenity::FullEvent::Message { new_message } = event {
                         meow::on_message(framework.serenity_context, new_message, framework.user_data).await?;
                         mentions::on_message(framework.serenity_context, new_message, framework.user_data).await?;
