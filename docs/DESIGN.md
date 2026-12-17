@@ -6,7 +6,8 @@ What the bot does and how it's built. Update this in the same PR when a decision
 
 - `/ping`: answers with the gateway latency, to prove that the setup works.
 - `/roles-setup`, `/addrole`, `/removerole` and reaction roles: see Roles below.
-- `/chat <message>`: asks Google Gemini, in a casual voice that is good at game recommendations (see AI below).
+- **@-mention the bot** with a message, or reply to one of its messages: it answers with Google Gemini, in the
+  character written in `src/personality.txt` (see AI below). This replaced `/chat`.
 
 ## Stack
 
@@ -21,7 +22,8 @@ builds, and tests have to avoid serenity's HTTP client, which is hard to fake (s
 
 ## How it's built
 
-- **Slash commands only**, no prefix commands, so the bot needs no privileged intents (no Message Content).
+- **Slash commands and @-mentions**, no prefix commands. One privileged intent, **Message Content** (switched on in
+  the developer portal), so the AI can read the channel's recent messages as context. #9 and #11 need it too.
 - **Settings** come from the environment (`src/config.rs`): `DISCORD_TOKEN` (required) and `DEV_GUILD_ID`
   (optional). With `DEV_GUILD_ID` set, commands register in that server and appear at once. Without it, they
   register globally, which can take a while to show up. The token never appears in logs or errors.
@@ -58,19 +60,21 @@ A `#roles` channel where people react to get roles. Nathan's rules (Dec 16):
 - **Bot permissions:** Manage Roles, Manage Channels, Manage Messages, Add Reactions, Read Message History. It can
   only give roles below its own, and new roles start at the bottom.
 
-## AI (`/chat`)
+## AI (answering mentions)
 
 - **Gemini's free tier, never billed.** The key (`GEMINI_API_KEY`) comes from a Google project with no billing
   account, so there is nothing to charge. Past the quota Gemini returns errors, not bills. Free-tier prompts may be
-  used by Google to improve its products, so server members should know their `/chat` messages go to Google.
-- **Model:** `GEMINI_MODEL`, default `gemini-3.6-flash`, asked for `LOW` thinking: faster, and less of the quota.
+  used by Google to improve its products, so server members should know that messages mentioning the bot go to Google.
+- **Model:** `GEMINI_MODEL`, default `gemini-3.5-flash-lite`, at the model's own thinking default. Measured Dec 16
+  with the real personality: Flash-Lite about 2 s a reply; gemini-3.6-flash 24 to 170 s on the free tier even with
+  thinking off (Google's queue, not thinking), past the bot's 60 s timeout.
 - **Out of usage:** Gemini's daily quota resets at midnight Pacific. When a 429 names the daily quota, the bot says
   "Out of AI usage for today" with the reset time (a Discord timestamp, shown in each reader's own zone) and makes
   no more calls until then. A per-minute 429 or a 5xx says "busy, try again in a minute". A 429 that names neither
   says "out of usage for now" without blocking the day. `GEMINI_DAILY_LIMIT`, when set, stops the bot by itself
   first. Pacific midnight is computed with the US daylight-saving rules (`src/ai/quota.rs`), no time-zone database.
-- **Abuse:** a 10-second cooldown per user; replies allow no mentions, so a model reply can't ping anyone; the
-  question is capped at 1,000 characters and the reply at Discord's 2,000.
+- **Abuse:** a 10-second cooldown per user; a reply can ping only the asker, so a model reply can't ping anyone
+  else; the reply fits Discord's 2,000 characters. A question can be as long as a Discord message.
 - **Shape:** `ai::Model` is the one thing that calls out; `Ai::ask` holds the quota logic. Tests use a fake `Model`.
 
 ## Hosting
@@ -91,6 +95,24 @@ Runs on Nathan's TrueNAS home server as a container, deployed like Honed and Dai
 - **Restarts end nothing important** (no state in memory yet), but a restart drops the gateway connection for a few
   seconds.
 
+## AI personality and mentions
+
+`src/mentions.rs`:
+
+- **Trigger:** a message that mentions the bot. A reply that pings the bot counts too, so people keep talking by
+  replying.
+- **One router for every mention** (`route`): `purge` as the first word is reserved for #10. A bare mention gets a
+  hint, and anything else goes to the AI with other people's mentions turned into names.
+- **Context:** the AI sees the channel's last 15 messages from the past hour (oldest first, each cut to 300
+  characters, its own as "you"), then "<name> says to you: <text>". That's one Discord call per question (the
+  bot needs Read Message History there; without it, it answers without context) and still one Gemini request.
+  **So when someone mentions the bot, the channel's recent messages go to Google too**, on the free tier, where
+  Google may use them: server members should know.
+- **The personality** is `src/personality.txt`, plain text built into the bot (`include_str!`): edit it and rebuild.
+  It must keep the "under 1,500 characters" rule (a test checks).
+- **Cooldown:** 10 s per person, by hand (poise's covers commands only). The bot replies to the message and may ping
+  the asker, but no one else.
+
 ## Testing
 
 Tests never talk to the real Discord, and CI holds no token (CLAUDE.md). So:
@@ -102,4 +124,4 @@ Tests never talk to the real Discord, and CI holds no token (CLAUDE.md). So:
 
 ## Open questions
 
-- Custom personalities (characters) for `/chat`: how they're chosen and stored.
+- Several characters to switch between (built in, or made by members and kept in storage, #7).

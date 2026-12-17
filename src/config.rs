@@ -8,9 +8,10 @@ pub const DEFAULT_HEALTH_PORT: u16 = 8080;
 
 /// The SQLite file when `DATABASE_PATH` isn't set: `bot.db` in the working folder (git ignores `*.db`).
 pub const DEFAULT_DATABASE_PATH: &str = "bot.db";
-/// The Gemini model `/chat` uses unless `GEMINI_MODEL` says otherwise: stable, on the free tier, and it supports
-/// the low thinking level `ai::gemini` asks for.
-pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.6-flash";
+/// The Gemini model the bot uses unless `GEMINI_MODEL` says otherwise: stable, on the free tier, and fast. Measured
+/// Dec 16 with the real personality: about 2 s a reply, where gemini-3.6-flash took 24 to 170 s on the free tier,
+/// even with thinking off.
+pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
 
 /// What the bot needs to start.
 #[derive(Clone, PartialEq, Eq)]

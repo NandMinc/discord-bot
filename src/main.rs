@@ -5,6 +5,7 @@ mod commands;
 mod config;
 mod db;
 mod health;
+mod mentions;
 mod roles;
 
 use poise::serenity_prelude as serenity;
@@ -20,10 +21,12 @@ static READY: std::sync::LazyLock<Ready> = std::sync::LazyLock::new(Ready::defau
 
 /// State shared by every command.
 pub struct Data {
-    /// Gemini and its quota, for `/chat`. `None` without a `GEMINI_API_KEY`.
+    /// Gemini and its quota, for answering mentions. `None` without a `GEMINI_API_KEY`.
     pub ai: Option<Ai<Gemini>>,
     /// Per-server storage (`src/db/`).
     pub db: db::Db,
+    /// Each person's wait between questions to the AI.
+    pub cooldowns: mentions::Cooldowns,
 }
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Context<'a> = poise::Context<'a, Data, Error>;
@@ -47,11 +50,11 @@ async fn main() {
     let dev_guild = config.dev_guild.map(serenity::GuildId::new);
     let ai = match config.gemini {
         Some(gemini) => {
-            println!("/chat uses {}.", gemini.model);
+            println!("Mentions are answered by {}.", gemini.model);
             Some(Ai::new(Gemini::new(gemini.api_key, gemini.model), gemini.daily_limit))
         }
         None => {
-            println!("No GEMINI_API_KEY: /chat will say AI isn't set up.");
+            println!("No GEMINI_API_KEY: mentions will get \"AI isn't set up\".");
             None
         }
     };
@@ -83,6 +86,9 @@ async fn main() {
                 Box::pin(async move {
                     track_connection(event);
                     roles::discord::on_event(framework, event).await;
+                    if let serenity::FullEvent::Message { new_message } = event {
+                        mentions::on_message(framework.serenity_context, new_message, framework.user_data).await?;
+                    }
                     Ok(())
                 })
             },
@@ -97,13 +103,18 @@ async fn main() {
                 }
                 println!("Logged in as {}.", ready.user.name);
                 READY.set(true);
-                Ok(Data { ai, db })
+                Ok(Data {
+                    ai,
+                    db,
+                    cooldowns: Default::default(),
+                })
             })
         })
         .build();
 
-    // Slash commands need no privileged intents.
-    let intents = serenity::GatewayIntents::non_privileged();
+    // Message Content (privileged: switched on in the developer portal, Bot > Privileged Gateway Intents) lets the
+    // bot read the channel's recent messages as context for the AI (`src/mentions.rs`).
+    let intents = serenity::GatewayIntents::non_privileged() | serenity::GatewayIntents::MESSAGE_CONTENT;
     let client = serenity::ClientBuilder::new(&config.token, intents)
         .framework(framework)
         .await;
