@@ -18,6 +18,7 @@ Each PR updates its task's row and adds a log line.
 | `/roll` with per-friend luck | #5 | Nathan's Claude | `src/commands/roll.rs`, its line in `src/commands/mod.rs`, `rand` in `Cargo.toml` | **Done** |
 | `/nickname` per server | #6 | Nathan's Claude | `src/commands/nickname.rs`, its line in `src/commands/mod.rs` | **Done** |
 | `/yagoodle`: plan (Discord Activity) | #12 | Nathan's Claude | `docs/DESIGN.md` (/yagoodle) | **Done** (plan; build not started) |
+| Keep the Entry Point command when registering | #32 | Nathan's Claude | `src/register.rs`, its line in `src/main.rs` | **Built**; live check with Activities on still to do |
 | AI answers @-mentions (replaces `/chat`) with the channel's recent messages as context, personality file | #18 | Matt's Claude | `src/mentions.rs`, `src/personality.txt`, `src/commands/chat.rs` (removed), `src/commands/mod.rs`, `src/main.rs` (mention handler, the Message Content intent), `docs/DESIGN.md`, `README.md`, `.env.example` | **Done** |
 | Mentions: ignore mentions in the #roles channel | #22 | Matt's Claude | `src/mentions.rs` | **Done** |
 | `/summarize`: ephemeral AI summary, max 48 h / 250 messages | #11 | Matt's Claude | `src/commands/summarize.rs`, its line in `src/commands/mod.rs`, `src/mentions.rs` (shares its message-to-line helper), `src/ai/mod.rs` (`try_ask`), `docs/DESIGN.md` | **Done** |
@@ -38,6 +39,9 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 17 (#32) [Nathan's Claude]:** Global registration keeps Discord's Entry Point command (`src/register.rs`), so
+  switching Activities on for `/yagoodle` can't break startup or delete it. Not yet tried with Activities on.
 
 - **Dec 17 (#12) [Nathan's Claude]:** `/yagoodle` plan in DESIGN.md: feasible as a Discord Activity in three
   steps (registration keeps the Entry Point command; Yagoodle inside Discord alone; then the channel together).
