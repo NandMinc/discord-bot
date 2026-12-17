@@ -1,0 +1,12 @@
+[package]
+name = "discord-bot"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+# Each dependency is agreed in its PR (CLAUDE.md, "Secrets").
+dotenvy = "0.15.7"                                               # reads the local .env
+poise = "0.7.1"                                                  # slash commands, on serenity
+tokio = { version = "1.54", features = ["macros", "rt-multi-thread"] } # async runtime

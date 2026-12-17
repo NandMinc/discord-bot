@@ -17,3 +17,14 @@ jobs:
         with:
           node-version: 24
       - run: node --test
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      # On failure, prints the fix as a patch: save it and `git apply` it if rustfmt isn't installed locally.
+      - run: cargo fmt --check > /dev/null || { cargo fmt && git diff; exit 1; }
