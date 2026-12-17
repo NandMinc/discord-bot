@@ -97,6 +97,23 @@ may come later, and translation was wanted before it. If fxtwitter's translation
 the fallback. Code: `src/x/mod.rs` (finding links, the reply, reading the API, tested with saved answers),
 `src/x/discord.rs` (the calls).
 
+## Instagram, TikTok, Reddit and Bluesky links (#35)
+
+`src/embeds/`: the same as X links, for more sites. A link to a post gets Discord's preview hidden and a reply with
+the link through a fixer site whose preview plays the video. No pings, up to 4 links a message, each once; links in
+`<...>` or `||spoilers||` are left alone. Each fixer is one constant in `src/embeds/mod.rs`, checked on a real post
+on Dec 16. Fixers come and go (Instagram's most of all), so when one stops working, swap its domain:
+
+| Site | Links | Fixer |
+| --- | --- | --- |
+| Instagram | `/p/`, `/reel/`, `/reels/`, `/tv/` (also after an account name) | uuinstagram.com (kkinstagram.com links to the bare video instead) |
+| TikTok | `/@name/video/ID`, `/@name/photo/ID`, `/t/CODE`, `vm.`/`vt.tiktok.com` short links | tnktok.com (FxTikTok) |
+| Reddit | `/r/SUB/comments/ID…`, `/r/SUB/s/CODE` share links, the same under `/u/` | vxreddit.com |
+| Bluesky | `/profile/NAME/post/ID` | fxbsky.app |
+
+X keeps its own handler (`src/x/`, with Translate), so a message with an X link and another site's link gets two
+replies.
+
 ## AI (answering mentions)
 
 - **Gemini's free tier, never billed.** The key (`GEMINI_API_KEY`) comes from a Google project with no billing

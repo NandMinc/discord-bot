@@ -4,6 +4,7 @@ mod ai;
 mod commands;
 mod config;
 mod db;
+mod embeds;
 mod health;
 mod mentions;
 mod meow;
@@ -91,6 +92,7 @@ async fn main() {
                     track_connection(event);
                     roles::discord::on_event(framework, event).await;
                     x::discord::on_event(framework, event).await;
+                    embeds::discord::on_event(framework, event).await;
                     purge::discord::on_event(framework, event).await;
                     if let serenity::FullEvent::Message { new_message } = event {
                         meow::on_message(framework.serenity_context, new_message, framework.user_data).await?;
