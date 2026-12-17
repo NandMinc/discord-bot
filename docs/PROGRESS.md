@@ -17,6 +17,7 @@ Each PR updates its task's row and adds a log line.
 | AI answers @-mentions (replaces `/chat`) with the channel's recent messages as context, personality file | #18 | Matt's Claude | `src/mentions.rs`, `src/personality.txt`, `src/commands/chat.rs` (removed), `src/commands/mod.rs`, `src/main.rs` (mention handler, the Message Content intent), `docs/DESIGN.md`, `README.md`, `.env.example` | **Done** |
 | Mentions: ignore mentions in the #roles channel | #22 | Matt's Claude | `src/mentions.rs` | **Done** |
 | `/summarize`: ephemeral AI summary, max 48 h / 250 messages | #11 | Matt's Claude | `src/commands/summarize.rs`, its line in `src/commands/mod.rs`, `src/mentions.rs` (shares its message-to-line helper), `src/ai/mod.rs` (`try_ask`), `docs/DESIGN.md` | **Done** |
+| Reply `:3` to `:3` | #27 | Matt's Claude | `src/meow.rs`, its line in `src/main.rs`, `docs/DESIGN.md` | **Done** |
 
 ## Decisions
 
@@ -29,6 +30,8 @@ Each PR updates its task's row and adds a log line.
   only when the work conflicts with the other's (Matt's instruction).
 
 ## Log (newest first)
+
+- **Dec 16 (#27):** `:3` gets `:3` back: exact match, no bots, 10 s per channel, not in a roles channel.
 
 - **Dec 16 (#11):** `/summarize since:<2h>`: an ephemeral Gemini summary of the channel, at most 48 h / 250
   messages, 30 s cooldown. Not the personality: a plain summarizer. `Ai::try_ask` tells an answer from a reason

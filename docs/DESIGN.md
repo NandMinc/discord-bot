@@ -12,6 +12,8 @@ What the bot does and how it's built. Update this in the same PR when a decision
   character written in `src/personality.txt` (see AI below). This replaced `/chat`.
 - `/summarize since:<30m, 2h, 1d…>`: a Gemini summary of the channel's recent messages, only for you (see
   Summaries below).
+- **`:3`** gets `:3` back (`src/meow.rs`, #27): only a message that is exactly `:3`, never from a bot, at most once
+  every 10 s per channel, and not in a roles channel.
 
 ## Stack
 
