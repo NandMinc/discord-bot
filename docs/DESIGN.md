@@ -4,8 +4,8 @@ What the bot does and how it's built. Update this in the same PR when a decision
 
 ## What it does
 
-Not decided yet. Today it has one command, `/ping`, which answers with the gateway latency, to prove that the
-setup works.
+- `/ping`: answers with the gateway latency, to prove that the setup works.
+- `/chat <message>`: asks Google Gemini, in a casual voice that is good at game recommendations (see AI below).
 
 ## Stack
 
@@ -27,6 +27,21 @@ builds, and tests have to avoid serenity's HTTP client, which is hard to fake (s
 - **Registration** happens on every start, from `commands::all()`.
 - **Shared state** lives in `Data` (`src/main.rs`), empty for now. A database, if needed, will be decided in its
   own PR.
+
+## AI (`/chat`)
+
+- **Gemini's free tier, never billed.** The key (`GEMINI_API_KEY`) comes from a Google project with no billing
+  account, so there is nothing to charge. Past the quota Gemini returns errors, not bills. Free-tier prompts may be
+  used by Google to improve its products, so server members should know their `/chat` messages go to Google.
+- **Model:** `GEMINI_MODEL`, default `gemini-3.6-flash`, asked for `LOW` thinking: faster, and less of the quota.
+- **Out of usage:** Gemini's daily quota resets at midnight Pacific. When a 429 names the daily quota, the bot says
+  "Out of AI usage for today" with the reset time (a Discord timestamp, shown in each reader's own zone) and makes
+  no more calls until then. A per-minute 429 or a 5xx says "busy, try again in a minute". A 429 that names neither
+  says "out of usage for now" without blocking the day. `GEMINI_DAILY_LIMIT`, when set, stops the bot by itself
+  first. Pacific midnight is computed with the US daylight-saving rules (`src/ai/quota.rs`), no time-zone database.
+- **Abuse:** a 10-second cooldown per user; replies allow no mentions, so a model reply can't ping anyone; the
+  question is capped at 1,000 characters and the reply at Discord's 2,000.
+- **Shape:** `ai::Model` is the one thing that calls out; `Ai::ask` holds the quota logic. Tests use a fake `Model`.
 
 ## Hosting
 
@@ -55,5 +70,5 @@ Tests never talk to the real Discord, and CI holds no token (CLAUDE.md). So:
 
 ## Open questions
 
-- What the bot is for: its first real features.
+- Custom personalities (characters) for `/chat`: how they're chosen and stored.
 - Storage, if any feature needs it.

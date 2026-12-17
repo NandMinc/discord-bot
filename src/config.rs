@@ -5,6 +5,9 @@ use std::fmt;
 
 /// The health check's port when `HEALTH_PORT` isn't set.
 pub const DEFAULT_HEALTH_PORT: u16 = 8080;
+/// The Gemini model `/chat` uses unless `GEMINI_MODEL` says otherwise: stable, on the free tier, and it supports
+/// the low thinking level `ai::gemini` asks for.
+pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.6-flash";
 
 /// What the bot needs to start.
 #[derive(Clone, PartialEq, Eq)]
@@ -16,14 +19,31 @@ pub struct Config {
     pub dev_guild: Option<u64>,
     /// The port of the health check (`HEALTH_PORT`, default 8080): see `src/health.rs`.
     pub health_port: u16,
+    /// Gemini, for `/chat`. `None` when `GEMINI_API_KEY` is unset: the bot still runs, and `/chat` says so.
+    pub gemini: Option<GeminiConfig>,
 }
 
-/// Why the settings couldn't be read. The messages never include the token.
+/// Settings for Gemini's free tier.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GeminiConfig {
+    /// `GEMINI_API_KEY`. Never printed.
+    pub api_key: String,
+    /// `GEMINI_MODEL`, or [`DEFAULT_GEMINI_MODEL`].
+    pub model: String,
+    /// `GEMINI_DAILY_LIMIT`: the bot stops by itself after this many requests in a Pacific day. Unset: it goes
+    /// until Gemini says the quota is used up.
+    pub daily_limit: Option<u32>,
+}
+
+/// Why the settings couldn't be read. The messages never include a secret.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ConfigError {
     MissingToken,
+    /// The token isn't three dot-separated parts, so it's some other value from the developer portal.
+    TokenLooksWrong,
     BadGuildId(String),
     BadHealthPort(String),
+    BadDailyLimit(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -33,9 +53,14 @@ impl fmt::Display for ConfigError {
                 f,
                 "DISCORD_TOKEN is not set. Put it in a .env file (see .env.example) or in the host's secrets."
             ),
-            Self::BadGuildId(raw) => {
-                write!(f, "DEV_GUILD_ID must be a server ID (a positive number), not {raw:?}.")
-            }
+            Self::TokenLooksWrong => write!(
+                f,
+                "DISCORD_TOKEN doesn't look like a bot token (three parts separated by dots). It may be the \
+                 OAuth2 Client Secret or the Application ID: in the developer portal, open Bot > Reset Token and \
+                 use that."
+            ),
+            Self::BadGuildId(raw) => write!(f, "DEV_GUILD_ID must be a server ID (a positive number), not {raw:?}."),
+            Self::BadDailyLimit(raw) => write!(f, "GEMINI_DAILY_LIMIT must be a positive whole number, not {raw:?}."),
             Self::BadHealthPort(raw) => write!(f, "HEALTH_PORT must be a port number (1 to 65535), not {raw:?}."),
         }
     }
@@ -49,7 +74,29 @@ impl fmt::Debug for Config {
             .field("token", &"<redacted>")
             .field("dev_guild", &self.dev_guild)
             .field("health_port", &self.health_port)
+            .field("gemini", &self.gemini)
             .finish()
+    }
+}
+
+impl fmt::Debug for GeminiConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GeminiConfig")
+            .field("api_key", &"<redacted>")
+            .field("model", &self.model)
+            .field("daily_limit", &self.daily_limit)
+            .finish()
+    }
+}
+
+/// A positive number, or the error `bad` builds from the raw text.
+fn positive<T: std::str::FromStr + PartialEq + Default>(
+    raw: String,
+    bad: fn(String) -> ConfigError,
+) -> Result<T, ConfigError> {
+    match raw.parse::<T>() {
+        Ok(n) if n != T::default() => Ok(n),
+        _ => Err(bad(raw)),
     }
 }
 
@@ -60,12 +107,24 @@ impl Config {
         let read = |name: &str| get(name).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
 
         let token = read("DISCORD_TOKEN").ok_or(ConfigError::MissingToken)?;
-        let dev_guild = match read("DEV_GUILD_ID") {
+        // A bot token is three base64 parts joined by dots; the portal's other values (Client Secret, Application
+        // ID, Public Key) have none, and Discord only answers them with "invalid authentication".
+        if token.split('.').count() != 3 || token.split('.').any(str::is_empty) {
+            return Err(ConfigError::TokenLooksWrong);
+        }
+        let dev_guild = read("DEV_GUILD_ID")
+            .map(|raw| positive(raw, ConfigError::BadGuildId))
+            .transpose()?;
+
+        let gemini = match read("GEMINI_API_KEY") {
             None => None,
-            Some(raw) => match raw.parse::<u64>() {
-                Ok(id) if id != 0 => Some(id),
-                _ => return Err(ConfigError::BadGuildId(raw)),
-            },
+            Some(api_key) => Some(GeminiConfig {
+                api_key,
+                model: read("GEMINI_MODEL").unwrap_or_else(|| DEFAULT_GEMINI_MODEL.to_owned()),
+                daily_limit: read("GEMINI_DAILY_LIMIT")
+                    .map(|raw| positive(raw, ConfigError::BadDailyLimit))
+                    .transpose()?,
+            }),
         };
         let health_port = match read("HEALTH_PORT") {
             None => DEFAULT_HEALTH_PORT,
@@ -78,6 +137,7 @@ impl Config {
             token,
             dev_guild,
             health_port,
+            gemini,
         })
     }
 
@@ -91,6 +151,9 @@ impl Config {
 mod tests {
     use super::*;
 
+    /// Shaped like a bot token; not a real one.
+    const TOKEN: &str = "abc.def.ghi";
+
     fn vars(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let pairs: Vec<(String, String)> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         move |name| pairs.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
@@ -98,12 +161,13 @@ mod tests {
 
     #[test]
     fn reads_the_token_and_guild() {
-        let config = Config::from_vars(vars(&[("DISCORD_TOKEN", "abc"), ("DEV_GUILD_ID", "123")])).unwrap();
+        let config = Config::from_vars(vars(&[("DISCORD_TOKEN", TOKEN), ("DEV_GUILD_ID", "123")])).unwrap();
         assert_eq!(
             config,
             Config {
-                token: "abc".into(),
+                token: TOKEN.into(),
                 dev_guild: Some(123),
+                gemini: None,
                 health_port: DEFAULT_HEALTH_PORT,
             }
         );
@@ -111,7 +175,7 @@ mod tests {
 
     #[test]
     fn the_guild_is_optional() {
-        let config = Config::from_vars(vars(&[("DISCORD_TOKEN", "abc")])).unwrap();
+        let config = Config::from_vars(vars(&[("DISCORD_TOKEN", TOKEN)])).unwrap();
         assert_eq!(config.dev_guild, None);
     }
 
@@ -125,13 +189,32 @@ mod tests {
     }
 
     #[test]
+    fn a_token_that_is_not_three_dotted_parts_is_caught() {
+        // The Client Secret (32 characters, no dots) is the usual mix-up; then an Application ID, and broken pastes.
+        for bad in [
+            "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6",
+            "123456789012345678",
+            "abc.def",
+            "abc..ghi",
+            "a.b.c.d",
+        ] {
+            assert_eq!(
+                Config::from_vars(vars(&[("DISCORD_TOKEN", bad)])),
+                Err(ConfigError::TokenLooksWrong),
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
     fn values_are_trimmed_and_a_blank_guild_is_unset() {
-        let config = Config::from_vars(vars(&[("DISCORD_TOKEN", " abc\n"), ("DEV_GUILD_ID", " ")])).unwrap();
+        let config = Config::from_vars(vars(&[("DISCORD_TOKEN", " abc.def.ghi\n"), ("DEV_GUILD_ID", " ")])).unwrap();
         assert_eq!(
             config,
             Config {
-                token: "abc".into(),
+                token: TOKEN.into(),
                 dev_guild: None,
+                gemini: None,
                 health_port: DEFAULT_HEALTH_PORT,
             }
         );
@@ -140,34 +223,94 @@ mod tests {
     #[test]
     fn a_guild_that_is_not_a_positive_number_is_an_error() {
         for bad in ["abc", "-1", "0", "12.5"] {
-            let got = Config::from_vars(vars(&[("DISCORD_TOKEN", "abc"), ("DEV_GUILD_ID", bad)]));
+            let got = Config::from_vars(vars(&[("DISCORD_TOKEN", TOKEN), ("DEV_GUILD_ID", bad)]));
             assert_eq!(got, Err(ConfigError::BadGuildId(bad.into())), "DEV_GUILD_ID={bad}");
         }
     }
 
     #[test]
-    fn the_token_is_never_printed() {
+    fn gemini_is_off_without_a_key() {
+        let config = Config::from_vars(vars(&[("DISCORD_TOKEN", TOKEN), ("GEMINI_MODEL", "x")])).unwrap();
+        assert_eq!(config.gemini, None);
+    }
+
+    #[test]
+    fn gemini_takes_the_default_model_and_no_limit() {
+        let config = Config::from_vars(vars(&[("DISCORD_TOKEN", TOKEN), ("GEMINI_API_KEY", "key")])).unwrap();
+        assert_eq!(
+            config.gemini,
+            Some(GeminiConfig {
+                api_key: "key".into(),
+                model: DEFAULT_GEMINI_MODEL.into(),
+                daily_limit: None
+            })
+        );
+    }
+
+    #[test]
+    fn gemini_reads_its_model_and_daily_limit() {
+        let config = Config::from_vars(vars(&[
+            ("DISCORD_TOKEN", TOKEN),
+            ("GEMINI_API_KEY", "key"),
+            ("GEMINI_MODEL", "gemini-3.8-flash"),
+            ("GEMINI_DAILY_LIMIT", "200"),
+        ]))
+        .unwrap();
+        let gemini = config.gemini.unwrap();
+        assert_eq!(
+            (gemini.model.as_str(), gemini.daily_limit),
+            ("gemini-3.8-flash", Some(200))
+        );
+    }
+
+    #[test]
+    fn a_daily_limit_that_is_not_a_positive_number_is_an_error() {
+        for bad in ["abc", "-5", "0", "1.5"] {
+            let got = Config::from_vars(vars(&[
+                ("DISCORD_TOKEN", TOKEN),
+                ("GEMINI_API_KEY", "key"),
+                ("GEMINI_DAILY_LIMIT", bad),
+            ]));
+            assert_eq!(
+                got,
+                Err(ConfigError::BadDailyLimit(bad.into())),
+                "GEMINI_DAILY_LIMIT={bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn secrets_are_never_printed() {
         let config = Config {
             token: "secret-token".into(),
             dev_guild: Some(1),
             health_port: 8080,
+            gemini: Some(GeminiConfig {
+                api_key: "secret-key".into(),
+                model: "m".into(),
+                daily_limit: None,
+            }),
         };
-        assert!(!format!("{config:?}").contains("secret-token"));
+        let printed = format!("{config:?}");
+        assert!(
+            !printed.contains("secret-token") && !printed.contains("secret-key"),
+            "{printed}"
+        );
         assert!(!ConfigError::MissingToken.to_string().contains("secret-token"));
     }
 
     #[test]
     fn the_health_port_defaults_to_8080_and_can_be_set() {
-        let default = Config::from_vars(vars(&[("DISCORD_TOKEN", "abc")])).unwrap();
+        let default = Config::from_vars(vars(&[("DISCORD_TOKEN", TOKEN)])).unwrap();
         assert_eq!(default.health_port, 8080);
-        let set = Config::from_vars(vars(&[("DISCORD_TOKEN", "abc"), ("HEALTH_PORT", " 9000 ")])).unwrap();
+        let set = Config::from_vars(vars(&[("DISCORD_TOKEN", TOKEN), ("HEALTH_PORT", " 9000 ")])).unwrap();
         assert_eq!(set.health_port, 9000);
     }
 
     #[test]
     fn a_health_port_that_is_not_1_to_65535_is_an_error() {
         for bad in ["0", "65536", "-1", "http", "80.5"] {
-            let got = Config::from_vars(vars(&[("DISCORD_TOKEN", "abc"), ("HEALTH_PORT", bad)]));
+            let got = Config::from_vars(vars(&[("DISCORD_TOKEN", TOKEN), ("HEALTH_PORT", bad)]));
             assert_eq!(got, Err(ConfigError::BadHealthPort(bad.into())), "HEALTH_PORT={bad}");
         }
     }

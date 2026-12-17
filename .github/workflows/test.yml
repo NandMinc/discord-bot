@@ -74,11 +74,11 @@ jobs:
           test "$code" = 1
           grep -q "DISCORD_TOKEN is not set" none.log
           set +e
-          timeout 60 docker run --rm $lockdown -e DISCORD_TOKEN=ci-fake-token-not-secret discord-bot:test > fake.log 2>&1; code=$?
+          timeout 60 docker run --rm $lockdown -e DISCORD_TOKEN=Y2ktZmFrZQ.ci-fake.not-a-real-token discord-bot:test > fake.log 2>&1; code=$?
           set -e
           cat fake.log
-          test "$code" = 1 # Discord refuses the fake token, and the bot exits instead of hanging
-          ! grep -q "ci-fake-token-not-secret" fake.log
+          test "$code" = 1 # three dot-separated parts, so it passes the format check: Discord refuses it, and the bot exits
+          ! grep -q "not-a-real-token" fake.log
       - name: Push under the commit
         if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v6

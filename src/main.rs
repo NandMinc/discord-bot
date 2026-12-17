@@ -1,11 +1,14 @@
 //! The bot: reads its settings, registers the slash commands and connects to Discord.
 
+mod ai;
 mod commands;
 mod config;
 mod health;
 
 use poise::serenity_prelude as serenity;
 
+use crate::ai::Ai;
+use crate::ai::gemini::Gemini;
 use crate::config::Config;
 use crate::health::Ready;
 
@@ -13,8 +16,11 @@ use crate::health::Ready;
 /// event handler is a plain function that can't capture it.
 static READY: std::sync::LazyLock<Ready> = std::sync::LazyLock::new(Ready::default);
 
-/// State shared by every command. Empty for now.
-pub struct Data {}
+/// State shared by every command.
+pub struct Data {
+    /// Gemini and its quota, for `/chat`. `None` without a `GEMINI_API_KEY`.
+    pub ai: Option<Ai<Gemini>>,
+}
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Context<'a> = poise::Context<'a, Data, Error>;
 
@@ -35,6 +41,16 @@ async fn main() {
         }
     };
     let dev_guild = config.dev_guild.map(serenity::GuildId::new);
+    let ai = match config.gemini {
+        Some(gemini) => {
+            println!("/chat uses {}.", gemini.model);
+            Some(Ai::new(Gemini::new(gemini.api_key, gemini.model), gemini.daily_limit))
+        }
+        None => {
+            println!("No GEMINI_API_KEY: /chat will say AI isn't set up.");
+            None
+        }
+    };
 
     // The health check answers 503 from the start and 200 once connected. Inside a container it listens on every
     // address; the host publishes the port on 127.0.0.1 only.
@@ -68,7 +84,7 @@ async fn main() {
                 }
                 println!("Logged in as {}.", ready.user.name);
                 READY.set(true);
-                Ok(Data {})
+                Ok(Data { ai })
             })
         })
         .build();
