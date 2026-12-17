@@ -74,8 +74,8 @@ A `#roles` channel where people react to get roles. Nathan's rules (Dec 16):
   no more calls until then. A per-minute 429 or a 5xx says "busy, try again in a minute". A 429 that names neither
   says "out of usage for now" without blocking the day. `GEMINI_DAILY_LIMIT`, when set, stops the bot by itself
   first. Pacific midnight is computed with the US daylight-saving rules (`src/ai/quota.rs`), no time-zone database.
-- **Abuse:** a 10-second cooldown per user; replies allow no mentions, so a model reply can't ping anyone; the
-  question is capped at 1,000 characters and the reply at Discord's 2,000.
+- **Abuse:** a 10-second cooldown per user; a reply can ping only the asker, so a model reply can't ping anyone
+  else; the reply fits Discord's 2,000 characters. A question can be as long as a Discord message.
 - **Shape:** `ai::Model` is the one thing that calls out; `Ai::ask` holds the quota logic. Tests use a fake `Model`.
 
 ## Hosting
