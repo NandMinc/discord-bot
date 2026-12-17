@@ -9,6 +9,8 @@ dist/
 
 # Local data
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.log
 .DS_Store

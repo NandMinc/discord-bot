@@ -5,6 +5,9 @@ use std::fmt;
 
 /// The health check's port when `HEALTH_PORT` isn't set.
 pub const DEFAULT_HEALTH_PORT: u16 = 8080;
+
+/// The SQLite file when `DATABASE_PATH` isn't set: `bot.db` in the working folder (git ignores `*.db`).
+pub const DEFAULT_DATABASE_PATH: &str = "bot.db";
 /// The Gemini model `/chat` uses unless `GEMINI_MODEL` says otherwise: stable, on the free tier, and it supports
 /// the low thinking level `ai::gemini` asks for.
 pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.6-flash";
@@ -19,6 +22,8 @@ pub struct Config {
     pub dev_guild: Option<u64>,
     /// The port of the health check (`HEALTH_PORT`, default 8080): see `src/health.rs`.
     pub health_port: u16,
+    /// The SQLite file (`DATABASE_PATH`, default `bot.db`): see `src/db/`.
+    pub database_path: String,
     /// Gemini, for `/chat`. `None` when `GEMINI_API_KEY` is unset: the bot still runs, and `/chat` says so.
     pub gemini: Option<GeminiConfig>,
 }
@@ -74,6 +79,7 @@ impl fmt::Debug for Config {
             .field("token", &"<redacted>")
             .field("dev_guild", &self.dev_guild)
             .field("health_port", &self.health_port)
+            .field("database_path", &self.database_path)
             .field("gemini", &self.gemini)
             .finish()
     }
@@ -133,10 +139,12 @@ impl Config {
                 _ => return Err(ConfigError::BadHealthPort(raw)),
             },
         };
+        let database_path = read("DATABASE_PATH").unwrap_or_else(|| DEFAULT_DATABASE_PATH.into());
         Ok(Self {
             token,
             dev_guild,
             health_port,
+            database_path,
             gemini,
         })
     }
@@ -169,6 +177,7 @@ mod tests {
                 dev_guild: Some(123),
                 gemini: None,
                 health_port: DEFAULT_HEALTH_PORT,
+                database_path: DEFAULT_DATABASE_PATH.into(),
             }
         );
     }
@@ -216,6 +225,7 @@ mod tests {
                 dev_guild: None,
                 gemini: None,
                 health_port: DEFAULT_HEALTH_PORT,
+                database_path: DEFAULT_DATABASE_PATH.into(),
             }
         );
     }
@@ -285,6 +295,7 @@ mod tests {
             token: "secret-token".into(),
             dev_guild: Some(1),
             health_port: 8080,
+            database_path: "bot.db".into(),
             gemini: Some(GeminiConfig {
                 api_key: "secret-key".into(),
                 model: "m".into(),
@@ -313,5 +324,13 @@ mod tests {
             let got = Config::from_vars(vars(&[("DISCORD_TOKEN", TOKEN), ("HEALTH_PORT", bad)]));
             assert_eq!(got, Err(ConfigError::BadHealthPort(bad.into())), "HEALTH_PORT={bad}");
         }
+    }
+
+    #[test]
+    fn the_database_path_defaults_to_bot_db_and_can_be_set() {
+        let default = Config::from_vars(vars(&[("DISCORD_TOKEN", TOKEN)])).unwrap();
+        assert_eq!(default.database_path, "bot.db");
+        let set = Config::from_vars(vars(&[("DISCORD_TOKEN", TOKEN), ("DATABASE_PATH", " /data/bot.db ")])).unwrap();
+        assert_eq!(set.database_path, "/data/bot.db");
     }
 }

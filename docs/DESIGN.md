@@ -25,8 +25,13 @@ builds, and tests have to avoid serenity's HTTP client, which is hard to fake (s
   (optional). With `DEV_GUILD_ID` set, commands register in that server and appear at once. Without it, they
   register globally, which can take a while to show up. The token never appears in logs or errors.
 - **Registration** happens on every start, from `commands::all()`.
-- **Shared state** lives in `Data` (`src/main.rs`), empty for now. A database, if needed, will be decided in its
-  own PR.
+- **Shared state** lives in `Data` (`src/main.rs`).
+- **Storage** (#7): one SQLite file, `DATABASE_PATH` (default `bot.db` locally, `/data/bot.db` in the image), through
+  `rusqlite` with SQLite built in (no system library). `Data.db` (`src/db/`) runs every query on tokio's blocking
+  pool (`db.call(|conn| ...)`). The schema is a list of migrations in `src/db/mod.rs`, applied at startup in order and
+  counted in `PRAGMA user_version`: add a new entry for a new table, never edit one that has shipped. A database
+  from a newer bot is refused rather than guessed at. WAL mode, so a crash can't corrupt it. Tests use
+  `Db::in_memory()`.
 
 ## AI (`/chat`)
 
@@ -55,6 +60,8 @@ Runs on Nathan's TrueNAS home server as a container, deployed like Honed and Dai
   (`src/health.rs`): 200 while connected to Discord, 503 before that or after the connection drops, 404 for any
   other path. It listens on `HEALTH_PORT` (default 8080). The server publishes it on 127.0.0.1 only. A version
   that doesn't reach 200 within 2 minutes is rolled back.
+- **Data:** the server mounts a folder at `/data` (the root is read-only), so `bot.db` survives updates. It is
+  backed up with the rest of `pool2/apps` (nightly to pool1).
 - **Secrets:** the server's `.env` holds `DISCORD_TOKEN` (and later `GEMINI_API_KEY`), put there by Nathan.
 - **Restarts end nothing important** (no state in memory yet), but a restart drops the gateway connection for a few
   seconds.
@@ -71,4 +78,3 @@ Tests never talk to the real Discord, and CI holds no token (CLAUDE.md). So:
 ## Open questions
 
 - Custom personalities (characters) for `/chat`: how they're chosen and stored.
-- Storage, if any feature needs it.

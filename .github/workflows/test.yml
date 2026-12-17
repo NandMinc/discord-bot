@@ -61,7 +61,8 @@ jobs:
           tags: discord-bot:test
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      # CI holds no real token (CLAUDE.md), so the bot can't log in here: check it starts locked down, runs as
+      # CI holds no real token (CLAUDE.md), so the bot can't log in here: check it starts locked down (with /data in
+      # memory, as the server mounts a folder there), runs as
       # nonroot, and stops with a clear message that never shows the token. /health itself is tested in cargo test.
       - name: Runs read-only as nonroot, and never prints the token
         run: |
@@ -74,10 +75,11 @@ jobs:
           test "$code" = 1
           grep -q "DISCORD_TOKEN is not set" none.log
           set +e
-          timeout 60 docker run --rm $lockdown -e DISCORD_TOKEN=Y2ktZmFrZQ.ci-fake.not-a-real-token discord-bot:test > fake.log 2>&1; code=$?
+          timeout 60 docker run --rm $lockdown --tmpfs /data:mode=1777 -e DISCORD_TOKEN=Y2ktZmFrZQ.ci-fake.not-a-real-token discord-bot:test > fake.log 2>&1; code=$?
           set -e
           cat fake.log
           test "$code" = 1 # three dot-separated parts, so it passes the format check: Discord refuses it, and the bot exits
+          grep -q "Sent invalid authentication" fake.log # it got as far as Discord: settings, database, health check
           ! grep -q "not-a-real-token" fake.log
       - name: Push under the commit
         if: github.event_name != 'pull_request'
