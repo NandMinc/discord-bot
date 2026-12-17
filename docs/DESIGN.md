@@ -5,13 +5,9 @@ What the bot does and how it's built. Update this in the same PR when a decision
 ## What it does
 
 - `/ping`: answers with the gateway latency, to prove that the setup works.
-<<<<<<< HEAD
 - `/roles-setup`, `/addrole`, `/removerole` and reaction roles: see Roles below.
-- `/chat <message>`: asks Google Gemini, in a casual voice that is good at game recommendations (see AI below).
-=======
 - **@-mention the bot** with a message, or reply to one of its messages: it answers with Google Gemini, in the
-  character written in `src/personality.md` (see AI below). This replaced `/chat`.
->>>>>>> a4be82f (AI answers @-mentions instead of /chat; personality in src/personality.md)
+  character written in `src/personality.txt` (see AI below). This replaced `/chat`.
 
 ## Stack
 
@@ -112,7 +108,7 @@ Runs on Nathan's TrueNAS home server as a container, deployed like Honed and Dai
   bot needs Read Message History there; without it, it answers without context) and still one Gemini request.
   **So when someone mentions the bot, the channel's recent messages go to Google too**, on the free tier, where
   Google may use them: server members should know.
-- **The personality** is `src/personality.md`, plain text built into the bot (`include_str!`): edit it and rebuild.
+- **The personality** is `src/personality.txt`, plain text built into the bot (`include_str!`): edit it and rebuild.
   It must keep the "under 1,500 characters" rule (a test checks).
 - **Cooldown:** 10 s per person, by hand (poise's covers commands only). The bot replies to the message and may ping
   the asker, but no one else.
@@ -128,9 +124,4 @@ Tests never talk to the real Discord, and CI holds no token (CLAUDE.md). So:
 
 ## Open questions
 
-<<<<<<< HEAD
-- Custom personalities (characters) for `/chat`: how they're chosen and stored.
-=======
-- Several characters to switch between (built in, or made by members once storage lands, #7).
-- Storage, if any feature needs it.
->>>>>>> a4be82f (AI answers @-mentions instead of /chat; personality in src/personality.md)
+- Several characters to switch between (built in, or made by members and kept in storage, #7).

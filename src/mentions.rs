@@ -1,4 +1,4 @@
-//! What the bot does when someone @-mentions it: answer with the AI, in the voice of `personality.md`.
+//! What the bot does when someone @-mentions it: answer with the AI, in the voice of `personality.txt`.
 //!
 //! A reply to one of the bot's own messages counts as a mention too (when the reply pings), so people can keep
 //! talking to it by replying. For context, the AI also sees the channel's recent messages; reading those needs the
@@ -15,8 +15,8 @@ use poise::serenity_prelude as serenity;
 
 use crate::Data;
 
-/// The AI's personality: plain text, built into the bot. Edit `src/personality.md` and rebuild to change it.
-pub const PERSONALITY: &str = include_str!("personality.md");
+/// The AI's personality: plain text, built into the bot. Edit `src/personality.txt` and rebuild to change it.
+pub const PERSONALITY: &str = include_str!("personality.txt");
 
 /// Discord's limit for a message.
 const DISCORD_LIMIT: usize = 2000;
@@ -386,7 +386,7 @@ mod tests {
     fn the_personality_keeps_answers_short_enough() {
         assert!(
             PERSONALITY.contains("under 1,500 characters"),
-            "personality.md must keep the length rule"
+            "personality.txt must keep the length rule"
         );
     }
 }

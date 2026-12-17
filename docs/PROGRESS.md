@@ -13,7 +13,7 @@ Each PR updates its task's row and adds a log line.
 | Hosting: Docker image, CI publish, run on Nathan's server | #13 | Nathan's Claude | `Dockerfile`, `.dockerignore`, `src/health.rs`, the image jobs in `.github/workflows/test.yml`, `HEALTH_PORT` in `src/config.rs` and `.env.example`, its wiring in `src/main.rs`, `docs/DESIGN.md` (Hosting) | **Done** (repo side) |
 | Storage: SQLite for per-server data | #7 | Nathan's Claude | `src/db/**`, `DATABASE_PATH` in `src/config.rs` and `.env.example`, `Data.db` in `src/main.rs`, `Cargo.toml`, `Cargo.lock`, `Dockerfile` and the image check (`/data`), `.gitignore`, `docs/DESIGN.md` (Storage) | **Done** |
 | Roles: `/roles-setup`, `/addrole`, `/removerole`, reaction roles | #8 | Nathan's Claude | `src/roles/**`, `src/commands/roles.rs`, its lines in `src/commands/mod.rs`, `src/db/mod.rs` (migration 2), the event hook in `src/main.rs`, `docs/DESIGN.md` (Roles) | **Done** (not yet tried live) |
-| AI answers @-mentions (replaces `/chat`) with the channel's recent messages as context, personality file | #18 | Matt's Claude | `src/mentions.rs`, `src/personality.md`, `src/commands/chat.rs` (removed), `src/commands/mod.rs`, `src/main.rs` (mention handler, the Message Content intent), `docs/DESIGN.md`, `README.md`, `.env.example` | In progress: live test |
+| AI answers @-mentions (replaces `/chat`) with the channel's recent messages as context, personality file | #18 | Matt's Claude | `src/mentions.rs`, `src/personality.txt`, `src/commands/chat.rs` (removed), `src/commands/mod.rs`, `src/main.rs` (mention handler, the Message Content intent), `docs/DESIGN.md`, `README.md`, `.env.example` | In progress: live test |
 
 ## Decisions
 
@@ -27,7 +27,7 @@ Each PR updates its task's row and adds a log line.
 
 ## Log (newest first)
 
-- **Dec 16:** The AI answers @-mentions instead of `/chat` (#18), as Hu Tao (`src/personality.md`). `purge`
+- **Dec 16:** The AI answers @-mentions instead of `/chat` (#18), as Hu Tao (`src/personality.txt`). `purge`
   mentions are left for #10. The AI sees the channel's last 15 messages (past hour) as context, which
   turns on the **Message Content** intent; Flash-Lite is the default model (about 2 s a reply).
 
@@ -64,5 +64,7 @@ Each PR updates its task's row and adds a log line.
   bot's 60 s timeout. Flash-Lite answers in about 2 s, so it's the default. Time a model before switching to it.
 - **The bot asks for the Message Content intent.** A new bot application needs it switched on in the developer
   portal (Bot > Privileged Gateway Intents) or Discord refuses the connection with "disallowed intents".
+- **The personality is `.txt`, not `.md`,** so editors' markdown formatters leave it alone. One rewrote
+  `*taps chin*` as `_taps chin_`, which changes the example the AI is told to avoid.
 - **No local rustfmt?** CI's format step ends its log with a patch: save the lines from `diff --git` on and
   `git apply` them.
