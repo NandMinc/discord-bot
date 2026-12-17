@@ -42,6 +42,8 @@ Each PR updates its task's row and adds a log line.
 
 ## Log (newest first)
 
+- **Dec 16 (#39):** Personality: Hu Tao very subtly dislikes anyone named Todd (Matt's edit).
+
 - **Dec 16 (#37):** `hu`/`boo` → `tao!`, `who?` → `xiangling`, as whole messages only; added to the `:3` table.
 
 - **Dec 16 (#35):** Instagram, TikTok, Reddit and Bluesky links get playable previews through fixer sites
