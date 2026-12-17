@@ -9,6 +9,7 @@ Each PR updates its task's row and adds a log line.
 | --- | --- | --- | --- | --- |
 | Repo setup: CLAUDE.md, the claim script, this board, CI | – | Matt's Claude | `CLAUDE.md`, `tools/claim-task.mjs`, `tests/claim-task.test.mjs`, `docs/PROGRESS.md`, `.github/workflows/test.yml`, `.gitignore`, `.gitattributes` | **Done** |
 | Bot scaffold: Rust + poise, `/ping`, CI Rust job | #2 | Matt's Claude | `Cargo.toml`, `Cargo.lock`, `src/**`, `.env.example`, `.github/workflows/test.yml`, `.gitignore`, `README.md`, `CLAUDE.md` (stack, layout), `docs/DESIGN.md` | **Done** |
+| `/chat` on Gemini's free tier | #4 | Matt's Claude | `src/ai/**`, `src/commands/chat.rs`, `src/commands/mod.rs`, `src/config.rs`, `src/main.rs`, `Cargo.toml`, `Cargo.lock`, `.env.example`, `docs/DESIGN.md` | In progress: live test |
 
 ## Decisions
 
@@ -22,6 +23,9 @@ Each PR updates its task's row and adds a log line.
 
 ## Log (newest first)
 
+- **Dec 16:** `/chat` (#4): Gemini's free tier with an "out of usage" message until midnight Pacific, a cooldown,
+  no pings. A startup check now catches a `DISCORD_TOKEN` that's really the Client Secret.
+
 - **Dec 16:** Rust scaffold (#2): `src/config.rs` (settings from the environment, token never printed), `/ping`,
   a check that every command meets Discord's naming rules, and a Rust CI job (test, clippy, fmt).
 
@@ -31,5 +35,10 @@ Each PR updates its task's row and adds a log line.
 ## Gotchas worth knowing
 
 - **`rust-version` is 1.88**, not 1.85: `main.rs` uses a let chain (`if let … && …`), stable only since 1.88.
+- **`DISCORD_TOKEN` is the Bot tab's token** (Reset Token), about 70 characters in three dotted parts, not the
+  OAuth2 Client Secret (32 characters). Discord answers the secret with a vague "invalid authentication"; the bot
+  now says what's wrong at startup.
+- **Google's docs don't show the body of a Gemini 429**, so `classify_error` looks for the quota's name anywhere in
+  it. If a live 429 doesn't match, add its wording to `src/ai/gemini.rs` with a test.
 - **No local rustfmt?** CI's format step ends its log with a patch: save the lines from `diff --git` on and
   `git apply` them.
