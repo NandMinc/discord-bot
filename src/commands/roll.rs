@@ -1,7 +1,11 @@
-//! `/roll`: a random number, 1 to 100 unless a different top is given (#5).
+//! `/roll`: a random number, 1 to 100 unless a different top is given (#5, #45).
 //!
-//! The dice are passed in ([`Dice`]), so tests use a fixed sequence and never depend on chance. Every roll goes
-//! through [`roll`], which is where per-friend luck hooks in: see [`LUCK`].
+//! Doubles (numbers whose digits are all the same, like 11, 22 or 333) get a "BOOM!!" reply. The people listed in
+//! `src/skew.md` roll doubles [`SKEW`] times as often as everyone else.
+//!
+//! The dice are passed in ([`Dice`]), so tests use fixed rolls and never depend on chance.
+
+use std::sync::LazyLock;
 
 use poise::CreateReply;
 use poise::serenity_prelude as serenity;
@@ -12,13 +16,27 @@ use crate::{Context, Error};
 pub const DEFAULT_MAX: u64 = 100;
 /// The highest top `/roll` accepts.
 pub const LARGEST_MAX: u64 = 1_000_000_000;
-/// How far luck can go: at most "best (or worst) of 1 + this many" rolls.
-pub const MAX_LUCK: u32 = 5;
+/// How many times as often the people in `src/skew.md` roll doubles.
+pub const SKEW: u64 = 3;
 
-/// Per-friend luck, by Discord user ID. Positive: that many extra rolls, keeping the highest. Negative: extra
-/// rolls keeping the lowest. Nathan's call (Dec 16): this table lives in the public repo on purpose; friends
-/// finding it is part of the joke. Get an ID with Discord's Developer Mode (right-click a user > Copy User ID).
-pub const LUCK: &[(u64, i32)] = &[];
+/// The list of skewed users. Matt's call (Dec 16): it lives in the public repo; friends finding it is part of the
+/// joke.
+pub const SKEW_FILE: &str = include_str!("../skew.md");
+
+/// The user IDs in [`SKEW_FILE`]. A test checks that the file parses, so this never fails in the bot.
+static SKEWED: LazyLock<Vec<u64>> = LazyLock::new(|| skewed_users(SKEW_FILE).expect("src/skew.md"));
+
+/// The user IDs listed in `text`: every line that starts with "- " holds one, followed by an optional note. A
+/// line like that without an ID is an error, so a typo can't quietly leave someone out.
+pub fn skewed_users(text: &str) -> Result<Vec<u64>, String> {
+    text.lines()
+        .filter_map(|line| line.trim().strip_prefix("- "))
+        .map(|entry| {
+            let id = entry.split_whitespace().next().unwrap_or("");
+            id.parse::<u64>().map_err(|_| format!("not a user ID: {entry:?}"))
+        })
+        .collect()
+}
 
 /// Something that rolls a number from `1` to `max`, both included.
 pub trait Dice {
@@ -32,27 +50,53 @@ impl<R: rand::Rng> Dice for R {
     }
 }
 
-/// A user's luck from `table`, capped at [`MAX_LUCK`] either way.
-pub fn luck(table: &[(u64, i32)], user: u64) -> i32 {
-    let cap = MAX_LUCK as i32;
-    table
-        .iter()
-        .find(|(id, _)| *id == user)
-        .map_or(0, |(_, luck)| (*luck).clamp(-cap, cap))
+/// Whether `n` is a double: two or more digits, all the same.
+pub fn is_double(n: u64) -> bool {
+    let digits = n.to_string();
+    digits.len() >= 2 && digits.bytes().all(|d| d == digits.as_bytes()[0])
 }
 
-/// One roll from 1 to `max` with `luck` applied: the best (lucky) or worst (unlucky) of `1 + |luck|` rolls.
-pub fn roll(dice: &mut impl Dice, max: u64, luck: i32) -> u64 {
-    let first = dice.roll(max);
-    (0..luck.unsigned_abs()).fold(first, |kept, _| {
-        let next = dice.roll(max);
-        if luck > 0 { kept.max(next) } else { kept.min(next) }
-    })
+/// Every double from 1 to `max`, smallest first.
+pub fn doubles(max: u64) -> Vec<u64> {
+    let mut found = Vec::new();
+    // 11, 111, 1111…: each double is one of these times a digit.
+    let mut ones: u64 = 11;
+    while ones <= max {
+        found.extend((1..=9).map(|d| ones * d).filter(|&n| n <= max));
+        ones = ones * 10 + 1;
+    }
+    found
 }
 
-/// The reply, e.g. "🎲 <@123> rolled **57** (1–100)".
-pub fn reply(user: u64, result: u64, max: u64) -> String {
-    format!("🎲 <@{user}> rolled **{result}** (1–{max})")
+/// One roll from 1 to `max`. Fair unless `skewed`; then a double comes up [`SKEW`] times as often (every number is
+/// a double if that would pass certainty), and each double, and each other number, stays equally likely.
+pub fn roll(dice: &mut impl Dice, max: u64, skewed: bool) -> u64 {
+    let doubles = doubles(max);
+    let count = doubles.len() as u64;
+    if !skewed || count == 0 {
+        return dice.roll(max);
+    }
+    // The first SKEW × count of the `max` slots are doubles (each double gets SKEW slots); the rest is a fair
+    // roll among the numbers that aren't.
+    let slot = dice.roll(max);
+    if slot <= SKEW * count {
+        return doubles[((slot - 1) % count) as usize];
+    }
+    nth_non_double(&doubles, dice.roll(max - count))
+}
+
+/// The `n`th number (from 1) that isn't in `doubles`, which is sorted.
+fn nth_non_double(doubles: &[u64], n: u64) -> u64 {
+    doubles.iter().fold(n, |x, &d| if d <= x { x + 1 } else { x })
+}
+
+/// The reply, e.g. "<@123> you rolled 57!", or "<@123> BOOM!! You rolled 77" for a double.
+pub fn reply(user: u64, result: u64) -> String {
+    if is_double(result) {
+        format!("<@{user}> BOOM!! You rolled {result}")
+    } else {
+        format!("<@{user}> you rolled {result}!")
+    }
 }
 
 /// Roll a random number, 1 to 100 unless you pick the top
@@ -62,15 +106,15 @@ pub async fn roll_command(
     #[description = "The highest number (default 100)"]
     #[min = 2]
     #[max = 1_000_000_000]
-    max: Option<u64>,
+    n: Option<u64>,
 ) -> Result<(), Error> {
-    let max = max.unwrap_or(DEFAULT_MAX).clamp(2, LARGEST_MAX);
+    let max = n.unwrap_or(DEFAULT_MAX).clamp(2, LARGEST_MAX);
     let user = ctx.author().id.get();
     // The generator isn't kept across an await: roll first, then send.
-    let result = roll(&mut rand::thread_rng(), max, luck(LUCK, user));
+    let result = roll(&mut rand::thread_rng(), max, SKEWED.contains(&user));
     // The roller's name shows as a mention, but nobody is pinged.
     let message = CreateReply::default()
-        .content(reply(user, result, max))
+        .content(reply(user, result))
         .allowed_mentions(serenity::CreateAllowedMentions::new());
     ctx.send(message).await?;
     Ok(())
@@ -103,27 +147,76 @@ mod tests {
     }
 
     #[test]
-    fn a_normal_roll_is_one_roll() {
+    fn a_fair_roll_is_one_roll() {
         let mut dice = Fixed::new(&[57]);
-        assert_eq!(roll(&mut dice, 100, 0), 57);
+        assert_eq!(roll(&mut dice, 100, false), 57);
         assert_eq!(dice.asked, vec![100]);
+        let mut dice = Fixed::new(&[3]);
+        assert_eq!(
+            roll(&mut dice, 10, true),
+            3,
+            "no doubles up to 10, so skew changes nothing"
+        );
+        assert_eq!(dice.asked, vec![10]);
     }
 
     #[test]
-    fn lucky_keeps_the_best_and_unlucky_the_worst() {
-        assert_eq!(roll(&mut Fixed::new(&[10, 90, 40]), 100, 2), 90);
-        assert_eq!(roll(&mut Fixed::new(&[10, 90, 40]), 100, -2), 10);
-        assert_eq!(roll(&mut Fixed::new(&[50, 3]), 100, -1), 3);
+    fn doubles_are_two_or_more_of_the_same_digit() {
+        for n in [11, 22, 99, 111, 555, 7777, 999_999_999] {
+            assert!(is_double(n), "{n}");
+        }
+        for n in [1, 9, 10, 12, 100, 101, 1000, 1211] {
+            assert!(!is_double(n), "{n}");
+        }
     }
 
     #[test]
-    fn luck_comes_from_the_table_and_is_capped() {
-        let table = [(1, 2), (2, -3), (3, 99), (4, -99)];
-        assert_eq!(luck(&table, 1), 2);
-        assert_eq!(luck(&table, 2), -3);
-        assert_eq!(luck(&table, 3), MAX_LUCK as i32);
-        assert_eq!(luck(&table, 4), -(MAX_LUCK as i32));
-        assert_eq!(luck(&table, 5), 0, "everyone else rolls fair");
+    fn doubles_lists_every_double_in_order() {
+        assert_eq!(doubles(10), Vec::<u64>::new());
+        assert_eq!(doubles(33), vec![11, 22, 33]);
+        assert_eq!(doubles(100), vec![11, 22, 33, 44, 55, 66, 77, 88, 99]);
+        let every: Vec<u64> = (1..=100_000).filter(|&n| is_double(n)).collect();
+        assert_eq!(doubles(100_000), every);
+        let all = doubles(LARGEST_MAX);
+        assert_eq!(all.len(), 8 * 9, "two to nine digits, nine of each");
+        assert!(all.windows(2).all(|w| w[0] < w[1]));
+        assert!(all.iter().all(|&n| is_double(n)));
+    }
+
+    /// How many first rolls (each equally likely) give a double, for a skewed roll from 1 to `max`.
+    fn double_slots(max: u64) -> usize {
+        (1..=max)
+            .filter(|&slot| is_double(roll(&mut Fixed::new(&[slot, 1]), max, true)))
+            .count()
+    }
+
+    #[test]
+    fn skewed_users_roll_doubles_three_times_as_often() {
+        // Fair: 9 doubles in 100. Skewed: 27 of the 100 equally likely first rolls give a double.
+        assert_eq!(double_slots(100), 27);
+        assert_eq!(double_slots(1000), 3 * 18);
+        assert_eq!(double_slots(30), 3 * 2);
+    }
+
+    #[test]
+    fn each_double_stays_equally_likely() {
+        let mut counts = std::collections::HashMap::new();
+        for slot in 1..=27 {
+            *counts.entry(roll(&mut Fixed::new(&[slot]), 100, true)).or_insert(0) += 1;
+        }
+        assert_eq!(counts.len(), 9);
+        assert!(counts.values().all(|&c| c == 3), "{counts:?}");
+    }
+
+    #[test]
+    fn otherwise_a_skewed_roll_is_fair_among_the_rest() {
+        // A first roll past the double slots rolls again among the 91 numbers from 1 to 100 that aren't doubles.
+        let mut dice = Fixed::new(&[28, 11]);
+        assert_eq!(roll(&mut dice, 100, true), 12);
+        assert_eq!(dice.asked, vec![100, 91]);
+        let rest: Vec<u64> = (1..=91).map(|n| roll(&mut Fixed::new(&[100, n]), 100, true)).collect();
+        let expected: Vec<u64> = (1..=100).filter(|&n| !is_double(n)).collect();
+        assert_eq!(rest, expected, "each one exactly once");
     }
 
     #[test]
@@ -140,17 +233,32 @@ mod tests {
     }
 
     #[test]
-    fn the_reply_names_the_roller_and_the_range() {
-        assert_eq!(reply(123, 57, 100), "🎲 <@123> rolled **57** (1–100)");
+    fn the_reply_says_what_was_rolled_and_booms_on_doubles() {
+        assert_eq!(reply(123, 57), "<@123> you rolled 57!");
+        assert_eq!(reply(123, 77), "<@123> BOOM!! You rolled 77");
+        assert_eq!(reply(123, 100), "<@123> you rolled 100!");
+        assert_eq!(reply(123, 11), "<@123> BOOM!! You rolled 11");
+        assert_eq!(reply(123, 999), "<@123> BOOM!! You rolled 999");
     }
 
     #[test]
-    fn the_luck_table_has_no_duplicate_users() {
-        for (i, (id, _)) in LUCK.iter().enumerate() {
-            assert!(
-                LUCK[i + 1..].iter().all(|(other, _)| other != id),
-                "user {id} is listed twice"
-            );
+    fn skew_lists_one_id_per_dash_line_and_rejects_typos() {
+        assert_eq!(
+            skewed_users("# Skewed\n\nSome prose, e.g. `- 1 Example`.\n- 123456789012345678 Matt\n  - 42\n"),
+            Ok(vec![123_456_789_012_345_678, 42])
+        );
+        assert!(
+            skewed_users("- 42\n- matt\n").is_err(),
+            "a dash line without an ID is an error"
+        );
+        assert_eq!(skewed_users("no list here"), Ok(vec![]));
+    }
+
+    #[test]
+    fn the_real_skew_file_parses_and_has_no_duplicates() {
+        let ids = skewed_users(SKEW_FILE).expect("src/skew.md");
+        for (i, id) in ids.iter().enumerate() {
+            assert!(!ids[i + 1..].contains(id), "user {id} is listed twice");
         }
     }
 }

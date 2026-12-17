@@ -26,6 +26,7 @@ Each PR updates its task's row and adds a log line.
 | Call and response: `hu`/`boo` → `tao!`, `who?` → `xiangling` | #37 | Matt's Claude | `src/meow.rs`, `docs/DESIGN.md` | **Done** |
 | Purge: `@bot purge` moves a tangent into a thread | #10 | Matt's Claude | `src/purge/**`, the `Route::Purge` arm in `src/mentions.rs`, the handlers in `src/main.rs`, `docs/DESIGN.md` | **Done** (not yet tried live) |
 | Playable embeds for Instagram, TikTok, Reddit, Bluesky | #35 | Matt's Claude | `src/embeds/**`, its line in `src/main.rs`, `docs/DESIGN.md` | **Done** (not yet tried live) |
+| Hu Tao says good night when out of AI usage; `/roll` BOOM on doubles, `src/skew.md` | #45 | Matt's Claude | `out_of_usage` in `src/ai/mod.rs`, `src/commands/roll.rs`, `src/skew.md`, `docs/DESIGN.md` | **Done** |
 
 ## Decisions
 
@@ -41,6 +42,10 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 16 (#45):** Out of AI usage, Hu Tao says good night with the reset time. `/roll n` says "@user you rolled
+  x!", or "@user BOOM!! You rolled x" on a double (11, 22, 333…). People in `src/skew.md` roll doubles 3x as often;
+  it replaces #5's empty `LUCK` table (Matt's call).
 
 - **Dec 16 (#41):** Personality: Hu Tao turns grumpy about Marvel Rivals and won't answer questions on it
   (Matt's edit).
