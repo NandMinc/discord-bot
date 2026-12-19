@@ -4,6 +4,11 @@
 //! talking to it by replying. For context, the AI also sees the channel's recent messages; reading those needs the
 //! Message Content intent (turned on in the developer portal).
 //!
+//! Two exceptions for links (#49): a reply to one of the bot's own link posts (the fxtwitter and other fixer links)
+//! is people talking about the post, not to the bot, so it's answered only if they @-mention the bot in the text.
+//! And when a question carries links, or replies to a message that does, the bot reads those posts first (X through
+//! fxtwitter's API, the other sites through their fixer's preview) and gives the AI what they say.
+//!
 //! Every mention comes through `route`, so other features that start with a mention plug in here: `purge` is
 //! reserved for #10. The logic is plain functions over text and times, tested without Discord.
 
@@ -61,6 +66,106 @@ pub fn route(content: &str, bot_id: u64, mentioned: &[(u64, String)]) -> Route {
         Some(word) if word.eq_ignore_ascii_case("purge") => Route::Purge,
         _ => Route::Ask(text),
     }
+}
+
+/// A linked post the bot can read for the AI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Link {
+    /// An X post, by number.
+    X(u64),
+    /// A post on another site, as its fixer's link (`src/embeds/`).
+    Page(String),
+}
+
+impl Link {
+    /// A link to show the AI when the post couldn't be read.
+    fn url(&self) -> String {
+        match self {
+            Link::X(id) => format!("https://x.com/i/status/{id}"),
+            Link::Page(link) => link.clone(),
+        }
+    }
+}
+
+/// At most this many linked posts are read for one question.
+pub const MAX_READ_LINKS: usize = 4;
+/// Each post's text is cut to this many characters.
+const LINK_CHARS: usize = 700;
+
+/// Whether `text` is one of the bot's link posts: nothing but fixed links (fxtwitter or another fixer), one a line.
+pub fn is_link_post(text: &str) -> bool {
+    let x = format!("https://{}/", crate::x::FIXER);
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty()).peekable();
+    lines.peek().is_some() && lines.all(|l| l.starts_with(&x) || crate::embeds::site(l).is_some())
+}
+
+/// Whether to stay quiet about a message that pings the bot only because it replies to the bot's link post
+/// (`replied_to`: the author and text of the message it replies to). Naming the bot in the text still gets an answer.
+pub fn ignores_reply(content: &str, bot_id: u64, replied_to: Option<(u64, &str)>) -> bool {
+    let Some((author, text)) = replied_to else {
+        return false;
+    };
+    let names_bot = content.contains(&format!("<@{bot_id}>")) || content.contains(&format!("<@!{bot_id}>"));
+    author == bot_id && is_link_post(text) && !names_bot
+}
+
+/// The posts linked in a question and in the message it replies to, in that order, without repeats, at most
+/// [`MAX_READ_LINKS`]. Links inside `||spoilers||` are left out; links already fixed (the bot's own posts) count.
+pub fn links_for(content: &str, replied_to: Option<&str>) -> Vec<Link> {
+    let mut links = Vec::new();
+    for text in std::iter::once(content).chain(replied_to) {
+        let text = text.replace(&format!("https://{}/", crate::x::FIXER), "https://x.com/");
+        let found = crate::x::find_posts(&text).into_iter().map(|post| Link::X(post.id));
+        let pages = text
+            .split("||")
+            .step_by(2)
+            .flat_map(str::split_whitespace)
+            .filter_map(|word| {
+                crate::embeds::fix_link(word)
+                    .or_else(|| crate::embeds::site(word).map(|_| word.to_owned()))
+                    .map(Link::Page)
+            });
+        for link in found.chain(pages) {
+            if !links.contains(&link) {
+                links.push(link);
+            }
+        }
+    }
+    links.truncate(MAX_READ_LINKS);
+    links
+}
+
+/// A bare mention with links to read (say, in reply to someone's post) asks what she thinks of them.
+pub fn with_bare_mention(route: Route, has_links: bool) -> Route {
+    match route {
+        Route::Empty if has_links => Route::Ask("What do you think of this?".to_owned()),
+        route => route,
+    }
+}
+
+/// `prompt` with what the linked posts say (`read`: each link and its description, `None` if it couldn't be read).
+pub fn with_links(prompt: String, read: &[(Link, Option<String>)]) -> String {
+    if read.is_empty() {
+        return prompt;
+    }
+    let lines: Vec<String> = read
+        .iter()
+        .map(|(link, what)| match what {
+            Some(what) => format!(
+                "- {}",
+                shorten(&what.split_whitespace().collect::<Vec<_>>().join(" "), LINK_CHARS)
+            ),
+            None => format!(
+                "- {} (couldn't be read: deleted, private, or the site is down)",
+                link.url()
+            ),
+        })
+        .collect();
+    format!(
+        "{prompt}\n\nThe posts they linked, as far as you could read them. You can't watch videos or see pictures, so \
+         go by this, and never make up what a post shows:\n{}",
+        lines.join("\n")
+    )
 }
 
 /// How many earlier messages the AI sees with a question.
@@ -192,16 +297,23 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
     if message.author.bot || !message.mentions_user_id(bot_id) {
         return Ok(());
     }
+    let replied = message.referenced_message.as_deref();
+    let replied_to = replied.map(|m| (m.author.id.get(), m.content.as_str()));
+    if ignores_reply(&message.content, bot_id.get(), replied_to) {
+        return Ok(());
+    }
     if !answers_in(&data.db, message.channel_id.get()).await {
         return Ok(());
     }
+    let links = links_for(&message.content, replied.map(|m| m.content.as_str()));
     let mentioned: Vec<(u64, String)> = message
         .mentions
         .iter()
         .map(|user| (user.id.get(), user.display_name().to_owned()))
         .collect();
     let now = Utc::now();
-    let reply = match route(&message.content, bot_id.get(), &mentioned) {
+    let route = with_bare_mention(route(&message.content, bot_id.get(), &mentioned), !links.is_empty());
+    let reply = match route {
         Route::Purge => {
             if let Err(e) = crate::purge::discord::on_mention(ctx, message).await {
                 eprintln!("purge: {e}");
@@ -225,7 +337,15 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                         Vec::new()
                     }
                 };
-                let prompt = prompt(&history, message.author.display_name(), &question, now);
+                let mut read = Vec::new();
+                for link in links {
+                    let what = match &link {
+                        Link::X(id) => crate::x::discord::read(*id).await,
+                        Link::Page(page) => crate::embeds::discord::read(page).await,
+                    };
+                    read.push((link, what));
+                }
+                let prompt = with_links(prompt(&history, message.author.display_name(), &question, now), &read);
                 let answer = ai.ask(PERSONALITY, &prompt, now).await;
                 drop(typing);
                 answer
@@ -413,6 +533,99 @@ mod tests {
     #[tokio::test]
     async fn answers_everywhere_when_there_is_no_roles_channel() {
         assert!(answers_in(&Db::in_memory(), 500).await);
+    }
+
+    const LINK_POST: &str = "https://fxtwitter.com/a/status/1\nhttps://uuinstagram.com/reel/A1/";
+
+    #[test]
+    fn the_bots_link_posts_are_recognised() {
+        assert!(is_link_post("https://fxtwitter.com/jack/status/20"));
+        assert!(is_link_post(LINK_POST));
+        assert!(is_link_post(
+            "https://vm.tnktok.com/ZM1/\nhttps://fxbsky.app/profile/a/post/b\n"
+        ));
+        assert!(!is_link_post(""));
+        assert!(!is_link_post("Oya? A client! https://fxtwitter.com/jack/status/20"));
+        assert!(!is_link_post("https://fxtwitter.com/a/status/1\nand some words"));
+        assert!(!is_link_post("https://x.com/jack/status/20"));
+    }
+
+    #[test]
+    fn a_reply_to_a_link_post_is_ignored_unless_it_names_the_bot() {
+        assert!(ignores_reply("lmao", BOT, Some((BOT, LINK_POST))));
+        assert!(!ignores_reply("<@111> is this real?", BOT, Some((BOT, LINK_POST))));
+        assert!(!ignores_reply("<@!111> is this real?", BOT, Some((BOT, LINK_POST))));
+        // Replies to her answers, to other people, or no reply at all: as before.
+        assert!(!ignores_reply("tell me more", BOT, Some((BOT, "Hehe~ try Hades."))));
+        assert!(!ignores_reply("lmao", BOT, Some((222, LINK_POST))));
+        assert!(!ignores_reply("<@111> hi", BOT, None));
+    }
+
+    #[test]
+    fn links_in_the_question_and_the_replied_message_are_read() {
+        assert_eq!(
+            links_for(
+                "<@111> thoughts? https://x.com/jack/status/20 https://www.instagram.com/reel/A1/?igsh=x",
+                Some(LINK_POST)
+            ),
+            [
+                Link::X(20),
+                Link::Page("https://uuinstagram.com/reel/A1/".into()),
+                Link::X(1),
+            ],
+            "the question's first, then the replied-to post's, without repeats"
+        );
+        assert_eq!(links_for("<@111> hi", None), []);
+        assert_eq!(
+            links_for(
+                "<@111> ||https://x.com/a/status/9 https://bsky.app/profile/a/post/b||",
+                None
+            ),
+            []
+        );
+        let many = "https://x.com/a/status/1 https://x.com/a/status/2 https://x.com/a/status/3";
+        assert_eq!(links_for(many, Some(many)).len(), 3);
+        let more = format!("{many} https://tiktok.com/@a/video/4 https://reddit.com/r/a/comments/b");
+        assert_eq!(links_for(&more, None).len(), MAX_READ_LINKS);
+    }
+
+    #[test]
+    fn a_bare_mention_about_a_link_asks_what_she_thinks() {
+        assert_eq!(
+            with_bare_mention(Route::Empty, true),
+            Route::Ask("What do you think of this?".into())
+        );
+        assert_eq!(with_bare_mention(Route::Empty, false), Route::Empty);
+        assert_eq!(with_bare_mention(Route::Purge, true), Route::Purge);
+        assert_eq!(
+            with_bare_mention(Route::Ask("hm".into()), true),
+            Route::Ask("hm".into())
+        );
+    }
+
+    #[test]
+    fn the_ai_gets_what_the_linked_posts_say() {
+        assert_eq!(with_links("Matt says to you: hi".into(), &[]), "Matt says to you: hi");
+        let got = with_links(
+            "Matt says to you: thoughts?".into(),
+            &[
+                (Link::X(20), Some("X post by jack (@jack): just\nsetting up".into())),
+                (Link::Page("https://uuinstagram.com/reel/A1/".into()), None),
+                (Link::X(5), Some("y".repeat(2000))),
+            ],
+        );
+        assert!(
+            got.starts_with("Matt says to you: thoughts?\n\nThe posts they linked"),
+            "{got}"
+        );
+        assert!(got.contains("never make up what a post shows"), "{got}");
+        assert!(got.contains("\n- X post by jack (@jack): just setting up\n"), "{got}");
+        assert!(
+            got.contains("\n- https://uuinstagram.com/reel/A1/ (couldn't be read"),
+            "{got}"
+        );
+        let long = got.lines().last().unwrap();
+        assert_eq!(long.chars().count(), "- ".len() + LINK_CHARS, "long posts are cut");
     }
 
     #[test]

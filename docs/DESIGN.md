@@ -117,6 +117,24 @@ on Dec 16. Fixers come and go (Instagram's most of all), so when one stops worki
 X keeps its own handler (`src/x/`, with Translate), so a message with an X link and another site's link gets two
 replies.
 
+**Video quality (checked Dec 19, #49):** Instagram reels come through at their normal frame rate (the test reel: a
+steady 30 fps, 720x1280), but at Instagram's lowest 720p quality level (`dash_baseline_1`, about 0.5 Mbit/s), so fast
+motion can look blocky. That's the file Instagram hands every fixer: uuinstagram and kkinstagram serve the same one,
+and vx/dd/ee/instagramez were down or gave no video. A better file would need Instagram's own API.
+
+## Links and the AI (#49)
+
+- **Replies to the bot's link posts don't summon the AI.** Discord pings the author on a reply by default, so a reply
+  to the bot's fxtwitter or fixer post (people talking about the post) would count as a mention. A reply to a bot
+  message that is nothing but fixed links gets an AI answer only if it @-mentions the bot in its text.
+- **Tag the bot with a link and it reads the post.** Links in the question, and in the message it replies to (anyone's,
+  the bot's link posts included), up to 4: X posts through fxtwitter's API (author, text, photo and video counts,
+  a quoted post), the other sites through their fixer page's preview tags (author and caption or title; Reddit adds
+  the poster, subreddit and votes). The fixers show those tags only to link-preview bots, so the bot fetches them with
+  Discord's user agent. The AI gets each description (cut to 700 characters), is told it can't watch videos or see
+  pictures and mustn't make up what a post shows, and is told which links couldn't be read. A bare @-mention in reply
+  to a link asks what she thinks of it.
+
 ## AI (answering mentions)
 
 - **Gemini's free tier, never billed.** The key (`GEMINI_API_KEY`) comes from a Google project with no billing

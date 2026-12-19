@@ -31,6 +31,13 @@ async fn fetch(id: u64, lang: Option<&str>) -> Option<Info> {
     super::parse_info(&json)
 }
 
+/// What a post says, for the AI (#49). `None` on any failure.
+pub async fn read(id: u64) -> Option<String> {
+    let response = CLIENT.get(super::api_url(id, None)).send().await.ok()?;
+    let json: serde_json::Value = response.json().await.ok()?;
+    super::describe(&json)
+}
+
 /// Handles the events X links care about. Errors are logged, never fatal.
 pub async fn on_event(framework: poise::FrameworkContext<'_, Data, Error>, event: &serenity::FullEvent) {
     let ctx = framework.serenity_context;

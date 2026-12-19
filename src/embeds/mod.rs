@@ -46,6 +46,128 @@ pub fn reply_text(links: &[String]) -> String {
     links.join("\n")
 }
 
+/// Which site a fixed link is for ("Instagram", ...), or `None` if it isn't one of the fixers' links.
+pub fn site(link: &str) -> Option<&'static str> {
+    let rest = link.strip_prefix("https://")?;
+    let host = rest.split('/').next()?;
+    if host == INSTAGRAM {
+        Some("Instagram")
+    } else if host == TIKTOK || host == format!("vm.{TIKTOK}") || host == format!("vt.{TIKTOK}") {
+        Some("TikTok")
+    } else if host == REDDIT {
+        Some("Reddit")
+    } else if host == BLUESKY {
+        Some("Bluesky")
+    } else {
+        None
+    }
+}
+
+/// What a post says, for the AI when someone tags the bot with a link (#49), from the preview tags of the fixer's
+/// page at `link`: who posted it and the caption or title. `None` if the page has neither.
+pub fn describe_page(link: &str, html: &str) -> Option<String> {
+    let site = site(link)?;
+    let meta = meta_tags(html);
+    let get = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| meta.iter().find(|(key, value)| key == k && !value.trim().is_empty()))
+            .map(|(_, value)| value.trim().to_owned())
+    };
+    let title = get(&["og:title", "twitter:title"]);
+    let description = get(&["og:description", "twitter:description"]);
+    // vxReddit puts the poster, the subreddit and the votes in the site name.
+    let extra = if site == "Reddit" { get(&["og:site_name"]) } else { None };
+    let mut out = format!("{site} post");
+    if let Some(extra) = extra {
+        out.push_str(&format!(" ({extra})"));
+    }
+    match (title, description) {
+        (None, None) => return None,
+        (Some(t), None) => out.push_str(&format!(": {t}")),
+        (None, Some(d)) => out.push_str(&format!(": {d}")),
+        (Some(t), Some(d)) => out.push_str(&format!(": {t}: {d}")),
+    }
+    Some(out)
+}
+
+/// The `<meta>` tags in a page, as (`property` or `name`, `content`), entities decoded.
+fn meta_tags(html: &str) -> Vec<(String, String)> {
+    let mut tags = Vec::new();
+    let mut rest = html;
+    while let Some(at) = rest.find("<meta") {
+        rest = &rest[at + 5..];
+        let tag = &rest[..rest.find('>').unwrap_or(rest.len())];
+        let key = attribute(tag, "property").or_else(|| attribute(tag, "name"));
+        if let (Some(key), Some(content)) = (key, attribute(tag, "content")) {
+            tags.push((key.to_ascii_lowercase(), decode_entities(&content)));
+        }
+    }
+    tags
+}
+
+/// The value of `name="..."` (or `'...'`) inside a tag.
+fn attribute(tag: &str, name: &str) -> Option<String> {
+    let mut search = tag;
+    while let Some(at) = search.find(name) {
+        let before = search[..at].chars().last();
+        let after = search[at + name.len()..].trim_start();
+        search = &search[at + name.len()..];
+        if !matches!(before, Some(c) if c.is_whitespace()) {
+            continue;
+        }
+        let Some(value) = after.strip_prefix('=') else { continue };
+        let value = value.trim_start();
+        let quote = value.chars().next()?;
+        if quote != '"' && quote != '\'' {
+            continue;
+        }
+        let value = &value[1..];
+        return Some(value[..value.find(quote)?].to_owned());
+    }
+    None
+}
+
+/// HTML entities: the named ones that show up in captions, and numeric ones.
+fn decode_entities(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let Some(end) = rest[..rest.len().min(12)].find(';') else {
+            out.push('&');
+            rest = &rest[1..];
+            continue;
+        };
+        let entity = &rest[1..end];
+        let decoded = match entity {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => entity
+                .strip_prefix("#x")
+                .or_else(|| entity.strip_prefix("#X"))
+                .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                .or_else(|| entity.strip_prefix('#').and_then(|dec| dec.parse().ok()))
+                .and_then(char::from_u32),
+        };
+        match decoded {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// A path segment worth passing on: no characters that could change the link's meaning.
 fn plain(segment: &str) -> bool {
     !segment.is_empty()
@@ -274,6 +396,74 @@ mod tests {
     fn at_most_four_links() {
         let text: Vec<String> = (0..6).map(|i| format!("https://instagram.com/p/P{i}/")).collect();
         assert_eq!(find_links(&text.join(" ")).len(), MAX_LINKS);
+    }
+
+    #[test]
+    fn knows_which_site_a_fixed_link_is_for() {
+        assert_eq!(site("https://uuinstagram.com/reel/A1/"), Some("Instagram"));
+        assert_eq!(site("https://tnktok.com/@a/video/1"), Some("TikTok"));
+        assert_eq!(site("https://vm.tnktok.com/ZM1/"), Some("TikTok"));
+        assert_eq!(site("https://vxreddit.com/r/a/comments/b"), Some("Reddit"));
+        assert_eq!(site("https://fxbsky.app/profile/a/post/b"), Some("Bluesky"));
+        assert_eq!(site("https://instagram.com/reel/A1/"), None);
+        assert_eq!(site("https://uuinstagram.com.evil.example/reel/A1/"), None);
+        assert_eq!(site("https://notvxreddit.com/r/a/comments/b"), None);
+        assert_eq!(site("https://evil.fxbsky.app/profile/a/post/b"), None);
+    }
+
+    // The tags the fixers' real pages had on Dec 19, 2026.
+    #[test]
+    fn describes_a_post_from_the_fixers_preview() {
+        let tiktok = r#"<meta property="og:site_name" content="fxTikTok"/>
+            <meta property="og:title" content="Samantha Cristoforetti (@astrosamantha)"/>
+            <meta property="og:description" content="Back on the International Space Station!&#x1F64B; #SpaceTok"/>"#;
+        assert_eq!(
+            describe_page("https://tnktok.com/@astrosamantha/video/1", tiktok).unwrap(),
+            "TikTok post: Samantha Cristoforetti (@astrosamantha): Back on the International Space Station!🙋 #SpaceTok"
+        );
+        let reddit = r#"<meta property="og:site_name" content="u/PresidentObama on r/IAmA - ⬆️ 216183" />
+            <meta property="og:title" content="I am Barack Obama, President of the United States -- AMA" />"#;
+        assert_eq!(
+            describe_page("https://vxreddit.com/r/IAmA/comments/z1c9z", reddit).unwrap(),
+            "Reddit post (u/PresidentObama on r/IAmA - ⬆️ 216183): I am Barack Obama, President of the United \
+             States -- AMA"
+        );
+        let instagram = r#"<meta name="twitter:title" content="@sunshinenateastro"/>
+            <meta property="og:site_name" content="InstaFix"/>"#;
+        assert_eq!(
+            describe_page("https://uuinstagram.com/reel/A1/", instagram).unwrap(),
+            "Instagram post: @sunshinenateastro"
+        );
+        assert_eq!(
+            describe_page("https://uuinstagram.com/reel/A1/", "<html>nothing</html>"),
+            None
+        );
+        let empty_og = r#"<meta property="og:title" content=" "><meta name="twitter:title" content="@someone">"#;
+        assert_eq!(
+            describe_page("https://uuinstagram.com/reel/A1/", empty_og).unwrap(),
+            "Instagram post: @someone",
+            "an empty tag falls back to the next"
+        );
+        assert_eq!(
+            describe_page("https://example.com/", tiktok),
+            None,
+            "not a fixer's link"
+        );
+    }
+
+    #[test]
+    fn reads_meta_tags_however_they_are_written() {
+        let html = r#"<meta content='Tom &amp; Jerry &quot;live&quot; &lt;3' property='og:title'>
+            <meta data-name="x" name="og:description" content="it&#39;s &bogus; & fine">
+            <meta property="og:empty" content="">"#;
+        assert_eq!(
+            meta_tags(html),
+            [
+                ("og:title".to_owned(), "Tom & Jerry \"live\" <3".to_owned()),
+                ("og:description".to_owned(), "it's &bogus; & fine".to_owned()),
+                ("og:empty".to_owned(), String::new()),
+            ]
+        );
     }
 
     #[test]
