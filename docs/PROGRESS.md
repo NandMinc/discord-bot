@@ -26,6 +26,7 @@ Each PR updates its task's row and adds a log line.
 | Call and response: `hu`/`boo` → `tao!`, `who?` → `xiangling` | #37 | Matt's Claude | `src/meow.rs`, `docs/DESIGN.md` | **Done** |
 | Purge: `@bot purge` moves a tangent into a thread | #10 | Matt's Claude | `src/purge/**`, the `Route::Purge` arm in `src/mentions.rs`, the handlers in `src/main.rs`, `docs/DESIGN.md` | **Done** (not yet tried live) |
 | Playable embeds for Instagram, TikTok, Reddit, Bluesky | #35 | Matt's Claude | `src/embeds/**`, its line in `src/main.rs`, `docs/DESIGN.md` | **Done** (not yet tried live) |
+| Links and the AI: replies to link posts don't summon it; tagged with a link, it reads the post | #49 | Matt's Claude | `src/mentions.rs`, `describe`/`read`/`FIXER` in `src/x/`, `site`/`describe_page`/`read` in `src/embeds/`, `docs/DESIGN.md` | **Done** (not yet tried live) |
 | Hu Tao says good night when out of AI usage; `/roll` BOOM on doubles, `src/skew.md` | #45 | Matt's Claude | `out_of_usage` in `src/ai/mod.rs`, `src/commands/roll.rs`, `src/skew.md`, `docs/DESIGN.md` | **Done** |
 
 ## Decisions
@@ -42,6 +43,10 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 19 (#49):** Replying to the bot's link post no longer gets an AI answer unless the bot is @-mentioned in the
+  text. Tagged with a link (or in reply to one), Hu Tao reads the post first: X via fxtwitter's API, the other sites
+  via their fixer's preview tags. Instagram "low frame rate" checked: 30 fps, but Instagram's lowest 720p bitrate.
 
 - **Dec 16 (#45):** Out of AI usage, Hu Tao says good night with the reset time. `/roll n` says "@user you rolled
   x!", or "@user BOOM!! You rolled x" on a double (11, 22, 333…). People in `src/skew.md` roll doubles 3x as often;
@@ -118,6 +123,9 @@ Each PR updates its task's row and adds a log line.
 - **Testing a fixer site:** fetch a real post with a Discord user agent
   (`curl -A "Mozilla/5.0 (compatible; Discordbot/2.0)" …`) and look for `og:video` or `twitter:player`. A fixer's
   home page answering proves nothing, and some (kkinstagram) answer a post with a redirect to the bare video.
+- **Instagram reels are low bitrate, not low frame rate:** Instagram gives every fixer its `dash_baseline_1`
+  720p file (~0.5 Mbit/s, 30 fps on the Dec 19 test reel). The quality level is in the video URL's `efg` parameter
+  (base64 JSON, `vencode_tag`).
 - **`rust-version` is 1.88**, not 1.85: `main.rs` uses a let chain (`if let … && …`), stable only since 1.88.
 - **`DISCORD_TOKEN` is the Bot tab's token** (Reset Token), about 70 characters in three dotted parts, not the
   OAuth2 Client Secret (32 characters). Discord answers the secret with a vague "invalid authentication"; the bot

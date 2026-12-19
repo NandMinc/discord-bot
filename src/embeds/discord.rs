@@ -3,10 +3,30 @@
 //! Needs the Message Content intent (on since #19) to see links in messages that don't mention the bot, and Manage
 //! Messages to hide the original preview. Without Manage Messages the fixed link is still posted.
 
+use std::sync::LazyLock;
+use std::time::Duration;
+
 use poise::serenity_prelude as serenity;
 use serenity::{CreateAllowedMentions, CreateMessage, EditMessage};
 
 use crate::{Data, Error};
+
+/// One HTTP client for the fixers' pages. They show their preview tags only to link-preview bots, so it says it's
+/// Discord's, which is what reads those pages anyway.
+static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .user_agent("Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)")
+        .build()
+        .expect("HTTP client")
+});
+
+/// What the post at a fixed link says, for the AI (#49). `None` on any failure.
+pub async fn read(link: &str) -> Option<String> {
+    let response = CLIENT.get(link).send().await.ok()?.error_for_status().ok()?;
+    let html = response.text().await.ok()?;
+    super::describe_page(link, &html)
+}
 
 /// Handles the events fixed embeds care about. Errors are logged, never fatal.
 pub async fn on_event(framework: poise::FrameworkContext<'_, Data, Error>, event: &serenity::FullEvent) {

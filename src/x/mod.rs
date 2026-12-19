@@ -13,6 +13,8 @@ use serde_json::Value;
 
 /// At most this many links are fixed per message (Discord shows up to 5 previews on one message anyway).
 pub const MAX_LINKS: usize = 4;
+/// The fixer the bot's replies link to.
+pub const FIXER: &str = "fxtwitter.com";
 /// The button's ID prefix; the post's number follows. Buttons work across restarts: nothing is kept in memory.
 pub const TRANSLATE_PREFIX: &str = "x-translate:";
 /// Discord's limit for a message.
@@ -87,7 +89,7 @@ fn parse_link(word: &str) -> Option<Post> {
 
 /// The fixed link for a post.
 pub fn fixed_link(post: &Post) -> String {
-    format!("https://fxtwitter.com/{}/status/{}", post.user, post.id)
+    format!("https://{FIXER}/{}/status/{}", post.user, post.id)
 }
 
 /// The bot's reply: one fixed link per line. Discord previews each.
@@ -131,6 +133,47 @@ pub fn parse_info(json: &Value) -> Option<Info> {
         Some((text, from))
     });
     Some(Info { lang, translation })
+}
+
+/// What a post says, for the AI when someone tags the bot with a link (#49): its author, text, media and any quoted
+/// post, from fxtwitter's JSON answer. `None` if it isn't a post (missing, deleted, private).
+pub fn describe(json: &Value) -> Option<String> {
+    if json.get("code").and_then(Value::as_u64) != Some(200) {
+        return None;
+    }
+    let mut text = describe_tweet(json.get("tweet")?, "X post")?;
+    if let Some(quote) = json["tweet"]
+        .get("quote")
+        .and_then(|q| describe_tweet(q, "quoting a post"))
+    {
+        text.push_str(&format!(" ({quote})"));
+    }
+    Some(text)
+}
+
+/// "{what} by Name (@handle): text [2 photos, a video]".
+fn describe_tweet(tweet: &Value, what: &str) -> Option<String> {
+    let author = tweet.get("author")?;
+    let name = author.get("name").and_then(Value::as_str).unwrap_or("someone");
+    let handle = author.get("screen_name").and_then(Value::as_str).unwrap_or("?");
+    let body = tweet.get("text").and_then(Value::as_str).unwrap_or("").trim();
+    let count = |kind: &str| tweet["media"][kind].as_array().map_or(0, Vec::len);
+    let media: Vec<String> = [("photo", count("photos")), ("video", count("videos"))]
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(kind, n)| {
+            if n == 1 {
+                format!("a {kind}")
+            } else {
+                format!("{n} {kind}s")
+            }
+        })
+        .collect();
+    let mut out = format!("{what} by {name} (@{handle}): {body}");
+    if !media.is_empty() {
+        out.push_str(&format!(" [{}]", media.join(", ")));
+    }
+    Some(out)
 }
 
 /// Whether a post in `lang` gets a Translate button. X uses codes like `zxx` (no text), `und` (undetermined) and
@@ -274,6 +317,34 @@ mod tests {
         );
         assert_eq!(parse_info(&json!({"code": 404, "message": "NOT_FOUND"})), None);
         assert_eq!(parse_info(&json!({"unexpected": true})), None);
+    }
+
+    // Shaped like fxtwitter's real answer for api.fxtwitter.com/i/status/20 (checked Dec 19, 2026), plus its
+    // `media` and `quote` fields.
+    #[test]
+    fn describes_a_post_for_the_ai() {
+        let answer = json!({
+            "code": 200, "message": "OK",
+            "tweet": {"text": "just setting up my twttr", "author": {"name": "jack", "screen_name": "jack"}}
+        });
+        assert_eq!(
+            describe(&answer).unwrap(),
+            "X post by jack (@jack): just setting up my twttr"
+        );
+        let rich = json!({
+            "code": 200,
+            "tweet": {
+                "text": "look", "author": {"name": "A", "screen_name": "a"},
+                "media": {"photos": [{}, {}], "videos": [{}]},
+                "quote": {"text": "original", "author": {"name": "B", "screen_name": "b"}}
+            }
+        });
+        assert_eq!(
+            describe(&rich).unwrap(),
+            "X post by A (@a): look [2 photos, a video] (quoting a post by B (@b): original)"
+        );
+        assert_eq!(describe(&json!({"code": 404, "message": "NOT_FOUND"})), None);
+        assert_eq!(describe(&json!({"code": 200, "tweet": {"text": "no author"}})), None);
     }
 
     #[test]
