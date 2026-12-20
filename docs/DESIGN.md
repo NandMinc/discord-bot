@@ -349,13 +349,14 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
   `QUEUE:` line replaces or clears the queue; nothing is taken away until a new song has been found. The AI
   doesn't guess artists: a title alone is looked for among YouTube Music's songs, then on YouTube. The
   note under the reply comes from the bot, not the AI: it names what was really found and added.
-- **Ducking** (off by default): the music goes down to about 40% while someone talks, once their sound has gone on for
-  half a second (so a click or a flickering microphone does nothing). Switched with a button on the player or `/play`'s
-  `duck` option, until the bot leaves. The numbers are in `src/music/duck.txt`, which a test bot follows as it's saved.
-  **The bot can't hear what's said:** it only notices whose sound is arriving and never decrypts it (`DecodeMode::Pass`).
-  That also avoids songbird's open bug with receiving encrypted sound (its #310). While it's off the bot is deafened and
-  gets nothing. It can't tell loud from soft, so it goes by time: each person counts separately, and one whose sound goes
-  on for 25 s without a pause has a microphone left open, and is ignored until it has been silent for 2 s. Another bot
+- **Ducking** (off by default): the music goes down to about 40% while someone talks. Switched with a button on the player
+  or `/play`'s `duck` option, until the bot leaves. The numbers are in `src/music/duck.txt`, which a test bot follows as
+  it's saved. **The bot can't hear what's said:** it only sees who sends packets and how big they are, and never decrypts
+  them (`DecodeMode::Pass`). That also avoids songbird's open bug with receiving encrypted sound (its #310). While it's
+  off the bot is deafened and gets nothing.
+  The size tells a voice from a keyboard or a chair, since Discord spends far more data on a voice (`duck.rs` has what was
+  measured); how big depends on the channel's bitrate, and only 64 kbps was measured. Smaller sound counts after 2 s, for
+  phones and soft voices, and stops counting after 25 s without a pause: that's a microphone left open. Another bot
   playing sound counts as a person too.
 - **It leaves** after 3 minutes with nothing to play, or 30 s with nobody listening. Three failures in a row empty the
   queue.

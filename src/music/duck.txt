@@ -2,8 +2,10 @@
 # within a second.
 
 Quiet: 42 %          # the music's volume while someone talks
-Start: 400 ms        # sound shorter than this is ignored (it reacts about 100 ms later than this)
+Voice: 91 %          # a packet this big, of what the channel's bitrate allows, sounds like a voice (higher is stricter)
+Start: 140 ms        # how much of the last 200 ms has to sound like a voice before the music goes down
+Long: 2000 ms        # smaller sound counts too once it goes on this long: a phone, or someone speaking softly
+Open mic: 25000 ms   # ...but after this long without a pause it's background noise, and is ignored
 Down: 350 ms         # how long the fade down takes
-Hold: 1200 ms        # how long it stays down after the last sound
+Hold: 1200 ms        # how long it stays down after the last voice
 Up: 2000 ms          # how long coming back takes
-Open mic: 25000 ms   # sound that goes on this long without a pause is background noise, and is ignored

@@ -471,8 +471,8 @@ fn listen(call: &mut Call, music: &Arc<Music>, guild: GuildId) {
 struct Listener {
     music: Arc<Music>,
     guild: GuildId,
-    /// Whose sound arrived since the last tick.
-    heard: Arc<Mutex<Vec<u32>>>,
+    /// Who sent each packet since the last tick, and its size.
+    heard: Arc<Mutex<Vec<(u32, usize)>>>,
 }
 
 #[serenity::async_trait]
@@ -482,9 +482,7 @@ impl EventHandler for Listener {
             EventContext::RtpPacket(packet) => {
                 let person = packet.rtp().get_ssrc();
                 let mut heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
-                if !heard.contains(&person) {
-                    heard.push(person);
-                }
+                heard.push((person, packet.packet.len()));
             }
             // Every 20 ms. Its own list of who's talking needs decrypted sound, so it isn't used.
             EventContext::VoiceTick(_) => {
@@ -524,7 +522,13 @@ pub async fn set_duck(ctx: &serenity::Context, music: &Arc<Music>, guild: GuildI
         if on == server.duck.is_some() {
             return;
         }
-        server.duck = on.then(Ducker::new);
+        // Discord's own default, if it isn't known.
+        let bitrate = ctx
+            .cache
+            .guild(guild)
+            .and_then(|g| g.channels.get(&server.voice)?.bitrate);
+        server.duck = on.then(|| Ducker::new(bitrate.unwrap_or(64_000)));
+        println!("music: ducking {on}, the channel has {bitrate:?} bits a second");
         if let Some(track) = &server.track {
             let _ = track.set_volume(eq::FULL);
         }
