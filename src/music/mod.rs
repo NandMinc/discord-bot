@@ -10,6 +10,7 @@ pub mod eq;
 pub mod follow;
 pub mod lookup;
 pub mod player;
+pub mod position;
 pub mod session;
 pub mod wish;
 

@@ -11,9 +11,10 @@ chrono = { version = "0.4.46", default-features = false, features = ["clock"] } 
 dotenvy = "0.15.7"                                               # reads the local .env
 poise = "0.7.1"                                                  # slash commands, on serenity
 rand = "0.8"                                                     # /roll (already in the tree through serenity)
-reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls"] } # calls Gemini
+reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls", "stream"] } # calls Gemini
 rusqlite = { version = "0.40.2", features = ["bundled"] } # per-server data (SQLite, built in)
 serde_json = "1.0.157"                                           # Gemini's JSON
 songbird = { version = "0.6.1", features = ["receive"] } # voice calls, for music (builds libopus: needs cmake)
 symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4", "mkv"] } # reads YouTube's sound files
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "net", "io-util", "time", "process", "signal", "sync"] } # async runtime
+tokio-util = { version = "0.7", features = ["io"] } # a download as a stream (already in the tree through songbird)

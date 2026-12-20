@@ -97,6 +97,7 @@ async fn main() {
         }
     }
 
+    let stopping = music.clone(); // to save it when the bot is asked to stop
     let framework = poise::Framework::builder()
         .options(poise::FrameworkOptions {
             commands: commands::all(),
@@ -156,6 +157,8 @@ async fn main() {
             tokio::spawn(async move {
                 asked_to_stop().await;
                 println!("Stopping.");
+                let save = music::player::save_all(&stopping);
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(3), save).await;
                 let _ = tokio::time::timeout(std::time::Duration::from_secs(3), shards.shutdown_all()).await;
                 std::process::exit(0);
             });

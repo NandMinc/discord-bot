@@ -329,7 +329,8 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
   can make the bot fetch some other address. `yt-dlp` runs without the bot's token and keys in its environment.
 - **Who controls it:** anyone in the same call. At most 100 songs a link and 200 waiting. The queue is saved after
   every change (`music_sessions`), so after a restart the bot joins again and carries on, if it was gone for less than 10
-  minutes and someone is still in the call. The song that was playing starts over; what ⏮ could go back to is lost.
+  minutes and someone is still in the call. The song goes on up to about 10 s before where it was
+  (`src/music/position.rs`), or starts over if the place can't be found; what ⏮ could go back to is lost.
 - **The player message** names the song and the next one, with ⏮ ⏯ ⏭ buttons for anyone in the call. Each new song
   posts it again at the bottom of the chat and removes the old one; it goes away when the bot leaves. ⏮ goes back one
   song (the first starts over), through the last 50. The last 5 songs stay fetched, so going back is instant.
