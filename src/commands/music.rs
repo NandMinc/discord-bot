@@ -98,6 +98,7 @@ pub async fn listen(
 pub async fn skip(ctx: Context<'_>) -> Result<(), Error> {
     match in_call(ctx).await {
         Err(why) => reply(ctx, why, true).await,
+        Ok((guild, _)) if ctx.data().music.following(guild) => reply(ctx, player::FOLLOWING, true).await,
         Ok((guild, _)) => match player::skip(ctx.serenity_context(), &ctx.data().music, guild) {
             Some(song) => reply(ctx, &format!("Skipped {song}"), false).await,
             None => reply(ctx, "Nothing is playing.", true).await,
@@ -108,6 +109,7 @@ pub async fn skip(ctx: Context<'_>) -> Result<(), Error> {
 async fn set_paused(ctx: Context<'_>, paused: bool) -> Result<(), Error> {
     match in_call(ctx).await {
         Err(why) => reply(ctx, why, true).await,
+        Ok((guild, _)) if ctx.data().music.following(guild) => reply(ctx, player::FOLLOWING, true).await,
         Ok((guild, _)) if player::set_paused(ctx.serenity_context(), &ctx.data().music, guild, Some(paused)) => {
             let text = if paused {
                 "Paused. `/resume` goes on."
