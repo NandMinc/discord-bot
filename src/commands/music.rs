@@ -31,6 +31,9 @@ pub async fn play(
     #[description = "A song's name, or a link to a song, album or playlist"]
     #[max_length = 300]
     song: String,
+    #[description = "Turn the music down while someone talks (stays on until changed or the bot leaves)"] duck: Option<
+        bool,
+    >,
 ) -> Result<(), Error> {
     let (guild, channel) = match in_call(ctx).await {
         Ok(place) => place,
@@ -47,7 +50,7 @@ pub async fn play(
         Err(why) => why,
         Ok(found) => {
             let name = found.name.as_deref();
-            player::add(
+            let text = player::add(
                 ctx.serenity_context(),
                 music,
                 guild,
@@ -56,7 +59,11 @@ pub async fn play(
                 found.songs,
                 name,
             )
-            .await
+            .await;
+            if duck.is_some() {
+                player::set_duck(ctx.serenity_context(), music, guild, duck).await;
+            }
+            text
         }
     };
     reply(ctx, &text, false).await

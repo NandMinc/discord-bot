@@ -332,6 +332,11 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
 - **The player message** names the song and the next one, with ⏮ ⏯ ⏭ buttons for anyone in the call. Each new song
   posts it again at the bottom of the chat and removes the old one; it goes away when the bot leaves. ⏮ goes back one
   song (the first starts over), through the last 50. The last 5 songs stay fetched, so going back is instant.
+- **Ducking** (off by default): the music drops to 20% while someone talks. Switched with a button on the player or
+  `/play`'s `duck` option, until the bot leaves. **The bot can't hear what's said:** it only notices that sound is
+  arriving and never decrypts it (`DecodeMode::Pass`). That also avoids songbird's open bug with receiving encrypted
+  sound (its #310). While it's off the bot is deafened and gets nothing. It can't tell loud from soft, so an open
+  microphone with background noise keeps the music down; another bot playing sound does too.
 - **It leaves** after 3 minutes with nothing to play, or 30 s with nobody listening. Three failures in a row empty the
   queue.
 - **The next song is fetched while one plays**, not earlier, because YouTube's addresses expire. The first song takes

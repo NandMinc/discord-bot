@@ -4,6 +4,7 @@
 //! Spotify doesn't let anyone stream its audio, so a Spotify link only says which songs to play: the sound always
 //! comes from YouTube.
 
+pub mod duck;
 pub mod lookup;
 pub mod player;
 
@@ -274,7 +275,7 @@ impl Queue {
     }
 
     /// What the player message shows. `sounding`: the song has been fetched and started.
-    pub fn panel(&self, sounding: bool, paused: bool) -> Panel {
+    pub fn panel(&self, sounding: bool, paused: bool, duck: bool) -> Panel {
         let mut text = match self.now() {
             None => "Nothing left to play.".to_owned(),
             Some(song) if !sounding => format!("⏳ {}", song.label()),
@@ -293,6 +294,7 @@ impl Queue {
             toggle: self.now.is_some() && sounding,
             next: self.now.is_some(),
             paused,
+            duck,
         }
     }
 
@@ -330,6 +332,8 @@ pub struct Panel {
     pub next: bool,
     /// The middle button plays instead of pausing.
     pub paused: bool,
+    /// Ducking is on.
+    pub duck: bool,
 }
 
 /// A button on the player message.
@@ -338,6 +342,7 @@ pub enum Press {
     Back,
     Toggle,
     Next,
+    Duck,
 }
 
 impl Press {
@@ -346,12 +351,13 @@ impl Press {
             Self::Back => "music:back",
             Self::Toggle => "music:toggle",
             Self::Next => "music:next",
+            Self::Duck => "music:duck",
         }
     }
 
     /// Which button an ID means. `None`: some other feature's.
     pub fn from_id(id: &str) -> Option<Self> {
-        [Self::Back, Self::Toggle, Self::Next]
+        [Self::Back, Self::Toggle, Self::Next, Self::Duck]
             .into_iter()
             .find(|press| press.id() == id)
     }
@@ -572,27 +578,27 @@ mod tests {
     #[test]
     fn the_panel_shows_the_state_and_only_buttons_that_work() {
         let mut queue = Queue::default();
-        let panel = queue.panel(false, false);
+        let panel = queue.panel(false, false, false);
         assert_eq!((panel.back, panel.toggle, panel.next), (false, false, false));
 
         queue.add(vec![song("a"), song("b"), song("c")]);
         queue.start();
-        let loading = queue.panel(false, false);
+        let loading = queue.panel(false, false, false);
         assert_eq!(loading.text, "⏳ **a**\nNext: **b** and 1 more");
         assert_eq!((loading.back, loading.toggle, loading.next), (true, false, true));
-        assert!(queue.panel(true, false).text.starts_with("▶ ") && queue.panel(true, false).toggle);
-        assert!(queue.panel(true, true).text.starts_with("⏸ "));
+        assert!(queue.panel(true, false, false).text.starts_with("▶ ") && queue.panel(true, false, false).toggle);
+        assert!(queue.panel(true, true, false).text.starts_with("⏸ "));
 
         queue.clear_waiting();
         queue.skip();
-        let over = queue.panel(false, false);
+        let over = queue.panel(false, false, false);
         assert_eq!(over.text, "Nothing left to play.");
         assert_eq!((over.back, over.toggle, over.next), (true, false, false));
     }
 
     #[test]
     fn buttons_are_told_apart() {
-        for press in [Press::Back, Press::Toggle, Press::Next] {
+        for press in [Press::Back, Press::Toggle, Press::Next, Press::Duck] {
             assert_eq!(Press::from_id(press.id()), Some(press));
         }
         assert_eq!(Press::from_id("x:translate:1"), None);
