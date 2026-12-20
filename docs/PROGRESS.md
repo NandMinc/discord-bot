@@ -45,6 +45,9 @@ Each PR updates its task's row and adds a log line.
 
 ## Log (newest first)
 
+- **Dec 19 (#51) [Nathan's Claude]:** Music plays in a real call (Nathan tried it). The player message has ⏮ ⏯ ⏭
+  buttons.
+
 - **Dec 19 (#51) [Nathan's Claude]:** Music: `/play` (a name, or a YouTube Music or Spotify link), `/skip`, `/pause`,
   `/resume`, `/stop`, `/queue`. songbird for voice, `yt-dlp` for the sound. Not tried in a real call yet.
 
