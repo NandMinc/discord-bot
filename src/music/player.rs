@@ -25,6 +25,7 @@ use super::eq::{self, Preset, Sound};
 use super::follow::{self, Change, Follow, Heard};
 use super::lookup::{Audio, Lookup};
 use super::session::{self, Session};
+use super::wish::{self, Wish};
 use super::{Panel, Press, Queue, Song, Ticket, added_text, same_call};
 use crate::db::Db;
 use crate::{Data, Error};
@@ -281,6 +282,19 @@ pub fn queue_for_ai(music: &Music, guild: GuildId) -> Option<String> {
     queue.now().map(|_| queue.describe())
 }
 
+/// Stops the song that's playing and takes away those waiting, ready for others. Returns how many there were.
+fn empty(music: &Music, guild: GuildId) -> usize {
+    let mut servers = music.servers();
+    let Some(server) = servers.get_mut(&guild) else {
+        return 0;
+    };
+    let playing = server.queue.skip().is_some();
+    if let Some(track) = server.track.take() {
+        let _ = track.stop();
+    }
+    server.queue.clear_waiting() + usize::from(playing)
+}
+
 /// Adds the songs someone asked for in plain words (`wish.rs`), and returns the note about them. The first one starts
 /// as soon as it's found, while the others are still being looked up.
 pub async fn grant(
@@ -288,25 +302,35 @@ pub async fn grant(
     music: &Arc<Music>,
     (guild, text): (GuildId, ChannelId),
     user: UserId,
-    wishes: Vec<String>,
+    wish: Wish,
 ) -> String {
     let channel = match same_call(channel_of(ctx, guild, user), bots_channel(ctx, guild).await) {
         Ok(channel) => channel,
         Err(why) => return why.into(),
     };
-    let lookups: Vec<_> = wishes
+    if wish.queue == wish::Queue::Clear {
+        let removed = music.servers().get_mut(&guild).map_or(0, |s| s.queue.clear_waiting());
+        redraw(ctx, music, guild);
+        return wish::note(wish.queue, removed, &[], 0);
+    }
+    let lookups: Vec<_> = wish
+        .songs
         .into_iter()
         .map(|wish| {
             let music = music.clone();
-            tokio::spawn(async move { music.lookup.find(&super::parse(&wish)?).await })
+            tokio::spawn(async move { music.lookup.find(&super::parse_wish(&wish)?).await })
         })
         .collect();
-    let (mut added, mut missing, mut extra) = (Vec::new(), 0, String::new());
+    let (mut added, mut missing, mut removed, mut extra) = (Vec::new(), 0, 0, String::new());
     for lookup in lookups {
         let Ok(Ok(found)) = lookup.await else {
             missing += 1;
             continue;
         };
+        // Only now that there's something to replace it with.
+        if wish.queue == wish::Queue::Replace && added.is_empty() {
+            removed += empty(music, guild);
+        }
         // Its own reply says what fitted in the queue: "Added ...", perhaps with a line about following.
         match add(ctx, music, (guild, channel, text), found.songs, found.name.as_deref()).await {
             Ok(reply) => {
@@ -320,7 +344,7 @@ pub async fn grant(
             }
         }
     }
-    let note = super::wish::note(&added, missing);
+    let note = wish::note(wish.queue, removed, &added, missing);
     [note, extra]
         .into_iter()
         .filter(|s| !s.is_empty())

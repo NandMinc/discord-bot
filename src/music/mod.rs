@@ -38,6 +38,8 @@ pub enum Request {
     Spotify { kind: &'static str, id: String },
     /// Anything else: words to search for.
     Search(String),
+    /// A song's title, looked for among songs only (YouTube Music): plain YouTube finds game videos for "halo".
+    Song(String),
 }
 
 /// Reads what was typed. Only IDs are taken out of a link, never the link itself, so nobody can make the bot fetch
@@ -88,6 +90,14 @@ pub fn parse(input: &str) -> Result<Request, String> {
         ),
         _ => Err("I only know YouTube, YouTube Music and Spotify links.".into()),
     }
+}
+
+/// Reads one song named in plain words. With an artist, plain YouTube finds it well, and has more.
+pub fn parse_wish(wish: &str) -> Result<Request, String> {
+    Ok(match parse(wish)? {
+        Request::Search(text) if !text.contains(" - ") => Request::Song(text),
+        request => request,
+    })
 }
 
 fn is_id(id: &str, min: usize, max: usize) -> bool {
@@ -143,13 +153,69 @@ impl Song {
         }
     }
 
-    /// How it's shown in Discord.
+    /// How it's shown in Discord: the song, then the artist.
     pub fn label(&self) -> String {
-        let name: String = self.search_text().chars().take(120).collect();
-        match self.secs {
-            Some(secs) => format!("**{}** ({})", plain(&name), length(secs)),
-            None => format!("**{}**", plain(&name)),
+        let short = |text: &str| plain(&text.chars().take(80).collect::<String>());
+        let mut label = format!("**{}**", short(&self.title));
+        if let Some(artist) = &self.artist {
+            label += &format!(" - {}", short(artist));
         }
+        if let Some(secs) = self.secs {
+            label += &format!(" ({})", length(secs));
+        }
+        label
+    }
+}
+
+/// A video's title without what uploaders add for decoration, like "(Official Video)" or "[4K Remaster]". What tells
+/// versions apart, like "(Live)" or "(feat. ...)", stays.
+fn undecorated(title: &str) -> String {
+    const ANYWHERE: [&str; 6] = ["official", "lyric", "audio", "video", "visuali", "remaster"];
+    const WORDS: [&str; 7] = ["4k", "hd", "hq", "mv", "m/v", "pv", "original song"];
+    let mut out = String::new();
+    let mut rest = title;
+    while let Some(open) = rest.find(['(', '[', '【']) {
+        let Some(len) = rest[open..].find([')', ']', '】']) else {
+            break;
+        };
+        let end = open + len + rest[open + len..].chars().next().map_or(0, char::len_utf8);
+        let inside = rest[open..open + len].to_lowercase();
+        let inside = inside.trim_start_matches(['(', '[', '【']).trim();
+        out += &rest[..open];
+        let clutter = ANYWHERE.iter().any(|w| inside.contains(w))
+            || WORDS
+                .iter()
+                .any(|w| inside == *w || inside.split(' ').any(|part| part == *w));
+        if !clutter {
+            out += &rest[open..end];
+        }
+        rest = &rest[end..];
+    }
+    out += rest;
+    let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    if out.is_empty() { title.to_owned() } else { out }
+}
+
+/// The song and the artist in a video's title. Most say "Artist - Song"; the other way round shows when the channel is
+/// the second half. Without a dash there's no telling, so there's no artist.
+pub fn names(title: &str, channel: Option<&str>) -> (String, Option<String>) {
+    let title = undecorated(title);
+    let halves = [" - ", " – ", " — "].iter().find_map(|dash| title.split_once(dash));
+    let Some((first, second)) = halves.map(|(a, b)| (a.trim(), b.trim())) else {
+        return (title, None);
+    };
+    if first.is_empty() || second.is_empty() {
+        return (title, None);
+    }
+    let squash = |text: &str| text.to_lowercase().replace(|c: char| !c.is_alphanumeric(), "");
+    let is_channel = |half: &str| {
+        let (half, channel) = (squash(half), squash(channel.unwrap_or("")));
+        !half.is_empty() && !channel.is_empty() && (channel.contains(&half) || half.contains(&channel))
+    };
+    if is_channel(second) && !is_channel(first) {
+        (first.to_owned(), Some(second.to_owned()))
+    } else {
+        (second.to_owned(), Some(first.to_owned()))
     }
 }
 
@@ -158,6 +224,7 @@ impl Song {
 pub struct Hit {
     pub id: String,
     pub title: String,
+    pub channel: Option<String>,
     pub secs: Option<u64>,
 }
 
@@ -314,8 +381,11 @@ impl Queue {
         self.waiting.front()
     }
 
-    pub fn clear_waiting(&mut self) {
+    /// Takes away the waiting songs and returns how many there were.
+    pub fn clear_waiting(&mut self) -> usize {
+        let count = self.waiting.len();
         self.waiting.clear();
+        count
     }
 
     /// What `/queue` answers.
@@ -421,6 +491,7 @@ mod tests {
         Hit {
             id: id.into(),
             title: id.into(),
+            channel: None,
             secs: Some(secs),
         }
     }
@@ -484,6 +555,14 @@ mod tests {
             parse("  ashe   housewife "),
             Ok(Request::Search("ashe housewife".into()))
         );
+    }
+
+    #[test]
+    fn a_title_alone_is_looked_for_among_songs() {
+        assert_eq!(parse_wish("halo"), Ok(Request::Song("halo".into())));
+        assert_eq!(parse_wish("Adele - Hello"), Ok(Request::Search("Adele - Hello".into())));
+        let link = parse_wish("https://youtu.be/dQw4w9WgXcQ");
+        assert_eq!(link, Ok(Request::Video("dQw4w9WgXcQ".into())));
     }
 
     #[test]
@@ -652,8 +731,44 @@ mod tests {
         let mut s = song("**hi** [x](http://y)");
         s.artist = Some("A_B".into());
         s.secs = Some(185);
-        assert_eq!(s.label(), r"**A\_B - \*\*hi\*\* \[x\](http://y)** (3:05)");
+        assert_eq!(s.label(), r"**\*\*hi\*\* \[x\](http://y)** - A\_B (3:05)");
         assert_eq!(length(3723), "1:02:03");
+    }
+
+    #[test]
+    fn titles_are_split_into_song_and_artist() {
+        let of = |title: &str, channel: &str| {
+            let (song, artist) = names(title, Some(channel));
+            format!("{song} | {}", artist.unwrap_or_default())
+        };
+        assert_eq!(
+            of(
+                "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)",
+                "Rick Astley"
+            ),
+            "Never Gonna Give You Up | Rick Astley"
+        );
+        assert_eq!(
+            of("Hello - Adele (Lyrics)", "AdeleVEVO"),
+            "Hello | Adele",
+            "the other way round"
+        );
+        assert_eq!(
+            of("[MV] Red - Calliope Mori", "Mori Calliope Ch."),
+            "Calliope Mori | Red",
+            "can't tell"
+        );
+        assert_eq!(of("[MV] Red - Calliope Mori", "Calliope Mori"), "Red | Calliope Mori");
+        assert_eq!(of("RWBY Complete Volume 1", "Crunchyroll"), "RWBY Complete Volume 1 | ");
+        assert_eq!(of("A - B (feat. C) [Live]", "x"), "B (feat. C) [Live] | A");
+        assert_eq!(of("Spider-Man (unclosed", "x"), "Spider-Man (unclosed | ");
+        assert_eq!(
+            of("[Official Video]", "x"),
+            "[Official Video] | ",
+            "nothing would be left"
+        );
+        assert_eq!(of("【MV】失礼しますが、RIP♡", "x"), "失礼しますが、RIP♡ | ");
+        assert_eq!(names("A – B", None), ("B".into(), Some("A".into())));
     }
 
     #[test]

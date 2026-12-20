@@ -345,7 +345,9 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
   someone, ask about Discord's spatial audio first.
 - **In plain words:** "@bot play some songs by Polyphia" or "add RIP to the q". The AI that answers mentions names the
   songs on hidden `PLAY:` lines in the same answer (`src/music/wish.rs`), so it costs no extra request and works with any
-  AI. It sees the recent messages and the queue, so short names make sense. At most 10 songs a message, or a link. The
+  AI. It sees the recent messages and the queue, so short names make sense. At most 10 songs a message, or a link. A
+  `QUEUE:` line replaces or clears the queue; nothing is taken away until a new song has been found. The AI
+  doesn't guess artists: a title alone is looked for among YouTube Music's songs, then on YouTube. The
   note under the reply comes from the bot, not the AI: it names what was really found and added.
 - **Ducking** (off by default): the music drops to 20% while someone talks, once the sound
   has gone on for half a second (so a click or a flickering microphone does nothing). Switched with a button on the player or

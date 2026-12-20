@@ -352,14 +352,14 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                     None => ai.ask(PERSONALITY, &prompt, now).await,
                     Some(guild) => {
                         let queue = player::queue_for_ai(&data.music, guild);
-                        let prompt = wish::with_queue(prompt, queue.as_deref());
+                        let prompt = wish::with_queue(&prompt, queue.as_deref());
                         let system = format!("{PERSONALITY}{}", wish::INSTRUCTIONS);
-                        let (text, wishes) = wish::split(&ai.ask(&system, &prompt, now).await);
-                        if wishes.is_empty() {
+                        let (text, wish) = wish::split(&question, &prompt, &ai.ask(&system, &prompt, now).await);
+                        if wish.is_empty() {
                             text
                         } else {
                             let place = (guild, message.channel_id);
-                            let note = player::grant(ctx, &data.music, place, message.author.id, wishes).await;
+                            let note = player::grant(ctx, &data.music, place, message.author.id, wish).await;
                             wish::with_note(&text, &note)
                         }
                     }
