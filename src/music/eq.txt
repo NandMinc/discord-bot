@@ -7,7 +7,9 @@
 #
 # With `node tools/dev.mjs` running, saving this file changes the sound within a second.
 
-Preamp: -4.5 dB
+# The level, too: Matt and Nathan found this comfortable with the bot's user volume at 100% (Dec 19). Keep it about this
+# loud when the filters change.
+Preamp: -33.5 dB
 Filter 1: ON LSC Fc 140 Hz Gain 2.5 dB Q 0.7
 Filter 2: ON PK Fc 280 Hz Gain 2.5 dB Q 0.8
 Filter 3: ON PK Fc 550 Hz Gain 1.5 dB Q 1.0
