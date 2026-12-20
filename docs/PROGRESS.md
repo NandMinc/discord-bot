@@ -124,6 +124,9 @@ Each PR updates its task's row and adds a log line.
 
 ## Gotchas worth knowing
 
+- **`yt-dlp` gets only the variables in `PASSED_ON`** (`src/music/lookup.rs`), so it never sees the bot's token. A new
+  `ENV` in the `Dockerfile` that it needs must be added there too.
+
 - **Building needs CMake** since #51 (songbird compiles libopus). No CMake? `pip install cmake` in a Python venv and
   put its `Scripts` folder on PATH.
 

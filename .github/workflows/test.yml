@@ -92,6 +92,21 @@ jobs:
           grep -q "yt_dlp_ejs-" ytdlp.log
           # yt-dlp counts anything Deno writes to stderr as a failure, so there must be nothing.
           test "$(echo 'console.log(6 * 7)' | $run --entrypoint deno discord-bot:test run --ext=js --no-prompt --no-remote --no-npm --cached-only - 2>&1)" = 42
+      # The bot starts yt-dlp with only the variables in PASSED_ON, so a check with the image's whole environment proves
+      # little: without SSL_CERT_FILE, every connection failed on the server while CI was green (#51).
+      - name: yt-dlp's environment is enough for secure connections
+        run: |
+          names=$(sed -n '/^const PASSED_ON/,/^];/p' src/music/lookup.rs | grep -oE '^ *"[A-Z_]+"' | tr -d ' "')
+          echo $names
+          cat > clean.py <<'PY'
+          import os, sys
+          code = "import urllib.request, yt_dlp, yt_dlp_ejs; print(urllib.request.urlopen('https://pypi.org/simple/pip/', timeout=20).status)"
+          os.execve("/usr/bin/python3", ["python3", "-c", code], {n: os.environ[n] for n in sys.argv[1:] if n in os.environ})
+          PY
+          run="docker run --rm -i --read-only --cap-drop ALL --security-opt no-new-privileges --user 568:568 --tmpfs /tmp:size=64m,mode=1777 --entrypoint python3 discord-bot:test -"
+          test "$($run $names < clean.py)" = 200
+          # The check itself works: without the certificates it must fail.
+          ! $run $(echo "$names" | grep -v SSL_CERT) < clean.py 2> /dev/null
       - name: Push under the commit
         if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v6

@@ -14,11 +14,16 @@ use super::{Hit, MAX_PER_LINK, Request, Song, Source, best_match};
 const TIMEOUT: Duration = Duration::from_secs(45);
 /// The longest wait for YouTube to make a song available.
 const MAX_WAIT: u64 = 30;
-/// The only environment variables `yt-dlp` gets: never the bot's token or keys.
-const PASSED_ON: [&str; 11] = [
+/// The only environment variables `yt-dlp` gets: never the bot's token or keys. CI reads this list and checks that
+/// `yt-dlp` can work with nothing else (test.yml).
+const PASSED_ON: [&str; 15] = [
     "PATH",
     "PYTHONPATH",
     "DENO_DIR",
+    "DENO_NO_UPDATE_CHECK",
+    "LANG",
+    "SSL_CERT_FILE", // where the image keeps its certificates: without it every connection fails
+    "SSL_CERT_DIR",
     "HOME",
     "TMPDIR",
     "TEMP",
