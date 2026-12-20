@@ -29,6 +29,7 @@ Each PR updates its task's row and adds a log line.
 | Links and the AI: replies to link posts don't summon it; tagged with a link, it reads the post | #49 | Matt's Claude | `src/mentions.rs`, `describe`/`read`/`FIXER` in `src/x/`, `site`/`describe_page`/`read` in `src/embeds/`, `docs/DESIGN.md` | **Done** (not yet tried live) |
 | Hu Tao says good night when out of AI usage; `/roll` BOOM on doubles, `src/skew.md` | #45 | Matt's Claude | `out_of_usage` in `src/ai/mod.rs`, `src/commands/roll.rs`, `src/skew.md`, `docs/DESIGN.md` | **Done** |
 | Music in calls: `/play` and its queue, then `/listen` | #51 | Nathan's Claude | `src/music/**`, `src/commands/music.rs`, its lines in `src/commands/mod.rs`, `src/main.rs` and `src/config.rs` (`YTDLP`), `Cargo.toml`, `Cargo.lock`, `Dockerfile` and the image check, `docs/DESIGN.md` (Music) | **In progress** |
+| CI: reuse the PR's tested image after a merge | #56 | Nathan's Claude | `.github/workflows/test.yml`, `docs/PROGRESS.md` | **Done** |
 
 ## Decisions
 
@@ -44,6 +45,9 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 19 [Nathan's Claude]:** Faster CI: after a merge, `:main` gets the image the PR already built and tested, if the
+  files are exactly the same (`gate` in test.yml). The build cache is in ghcr.io (`:buildcache`), shared by all branches.
 
 - **Dec 19 (#51) [Nathan's Claude]:** Ducking: an option that turns the music down while someone talks, without the bot
   being able to hear them. Not tried in a real call yet.
