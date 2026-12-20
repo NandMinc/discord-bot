@@ -20,6 +20,7 @@ use poise::serenity_prelude as serenity;
 
 use crate::Data;
 use crate::db::Db;
+use crate::music::{player, wish};
 
 /// The AI's personality: plain text, built into the bot. Edit `src/personality.txt` and rebuild to change it.
 pub const PERSONALITY: &str = include_str!("personality.txt");
@@ -346,7 +347,23 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                     read.push((link, what));
                 }
                 let prompt = with_links(prompt(&history, message.author.display_name(), &question, now), &read);
-                let answer = ai.ask(PERSONALITY, &prompt, now).await;
+                // In a server she can also queue music she's asked for (src/music/wish.rs).
+                let answer = match message.guild_id {
+                    None => ai.ask(PERSONALITY, &prompt, now).await,
+                    Some(guild) => {
+                        let queue = player::queue_for_ai(&data.music, guild);
+                        let prompt = wish::with_queue(prompt, queue.as_deref());
+                        let system = format!("{PERSONALITY}{}", wish::INSTRUCTIONS);
+                        let (text, wishes) = wish::split(&ai.ask(&system, &prompt, now).await);
+                        if wishes.is_empty() {
+                            text
+                        } else {
+                            let place = (guild, message.channel_id);
+                            let note = player::grant(ctx, &data.music, place, message.author.id, wishes).await;
+                            wish::with_note(&text, &note)
+                        }
+                    }
+                };
                 drop(typing);
                 answer
             }

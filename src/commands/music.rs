@@ -64,7 +64,8 @@ pub async fn play(
                 found.songs,
                 name,
             )
-            .await;
+            .await
+            .unwrap_or_else(|why| why);
             if duck.is_some() {
                 player::set_duck(ctx.serenity_context(), music, guild, duck).await;
             }

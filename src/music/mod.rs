@@ -9,6 +9,7 @@ pub mod duck;
 pub mod follow;
 pub mod lookup;
 pub mod player;
+pub mod wish;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
