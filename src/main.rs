@@ -133,7 +133,10 @@ async fn main() {
 
     // Message Content (privileged: switched on in the developer portal, Bot > Privileged Gateway Intents) lets the
     // bot read the channel's recent messages as context for the AI (`src/mentions.rs`).
-    let intents = serenity::GatewayIntents::non_privileged() | serenity::GatewayIntents::MESSAGE_CONTENT;
+    // Presences (privileged too): what people are playing, for /listen (`src/music/follow.rs`).
+    let intents = serenity::GatewayIntents::non_privileged()
+        | serenity::GatewayIntents::MESSAGE_CONTENT
+        | serenity::GatewayIntents::GUILD_PRESENCES;
     let client = serenity::ClientBuilder::new(&config.token, intents)
         .framework(framework)
         // Pass: voices are never decrypted. The bot only notices that someone is talking (ducking, src/music/).

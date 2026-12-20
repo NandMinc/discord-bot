@@ -40,7 +40,7 @@ builds, and tests have to avoid serenity's HTTP client, which is hard to fake (s
 
 ## How it's built
 
-- **Slash commands and @-mentions**, no prefix commands. One privileged intent, **Message Content** (switched on in
+- **Slash commands and @-mentions**, no prefix commands. Two privileged intents: **Presence** (for `/listen`) and **Message Content** (switched on in
   the developer portal), so the AI can read the channel's recent messages as context. #9 and #11 need it too.
 - **Settings** come from the environment (`src/config.rs`): `DISCORD_TOKEN` (required) and `DEV_GUILD_ID`
   (optional). With `DEV_GUILD_ID` set, commands register in that server and appear at once. Without it, they
@@ -347,6 +347,8 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
   512 MB and an in-memory `/tmp`. When `/play` starts failing for everything, raise the two versions in the
   `Dockerfile`.
 
-**Next:** `/listen @friend`, to follow what someone is playing, from their Discord status. Spotify shows there by
-itself; YouTube Music needs something like PreMiD in the browser (not tried). It needs the Presence intent switched on
-in the developer portal first, or Discord refuses the connection.
+- **`/listen [user]`** follows what someone in the same call is playing (yourself by default), from their Discord
+  status: Spotify once it's connected to Discord, YouTube Music through a browser extension such as PreMiD (not tried).
+  It needs the **Presence intent** switched on in the developer portal, or Discord refuses the connection. If they skip,
+  the bot switches at once. If their song simply ended, the bot finishes its own copy first, since it runs some seconds
+  behind. A pause on their side doesn't pause the bot. It ends with `/play`, `/stop`, or when they leave the call.
