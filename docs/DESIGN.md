@@ -352,7 +352,8 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
   `Dockerfile`.
 
 - **`/listen [user]`** follows what someone in the same call is playing (yourself by default), from their Discord
-  status: Spotify once it's connected to Discord, YouTube Music through a browser extension such as PreMiD (not tried).
+  status: Spotify once it's connected to Discord, YouTube Music through the PreMiD browser extension (its pause icon
+  tells a paused song, which it keeps showing). When no music is found, the log says what the status held, not the titles.
   It needs the **Presence intent** switched on in the developer portal, or Discord refuses the connection. If they skip,
   the bot switches at once. If their song simply ended, the bot finishes its own copy first, since it runs some seconds
   behind. It pauses and resumes with them (after 2 s, since a status can drop out for a moment). They choose the songs,

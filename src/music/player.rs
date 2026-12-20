@@ -282,6 +282,14 @@ pub async fn listen_to(
         server.follow = Some(Follow::new(user, name.to_owned()));
     }
     let heard = playing(ctx, guild, user);
+    if heard.is_none() {
+        // Enough to tell "Discord sends nothing" (offline, invisible, not shared) from "sent, but not understood".
+        let seen = ctx.cache.guild(guild).map(|g| match g.presences.get(&user) {
+            Some(presence) => format!("{:?}, {}", presence.status, follow::outline(&presence.activities)),
+            None => "offline or invisible".into(),
+        });
+        eprintln!("music: /listen saw no music: {}", seen.unwrap_or_default());
+    }
     let name = super::plain(name);
     let reply = if heard.is_some() {
         format!("Following {name}.")
