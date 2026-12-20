@@ -19,10 +19,12 @@ use songbird::tracks::{PlayMode, TrackHandle};
 use songbird::{Call, CoreEvent, Event, EventContext, EventHandler, Songbird, TrackEvent};
 use tokio::task::JoinHandle;
 
+use super::chat::{self, Kind};
 use super::duck::Ducker;
 use super::follow::{self, Change, Follow, Heard};
 use super::lookup::{Audio, Lookup};
 use super::{Panel, Press, Queue, Song, Ticket, added_text, same_call};
+use crate::db::Db;
 use crate::{Data, Error};
 
 /// How long the bot stays in a call with nothing to play.
@@ -73,12 +75,13 @@ pub struct Music {
     /// Downloads the sound. No overall time limit: a song downloads as it plays.
     stream: reqwest::Client,
     servers: Mutex<HashMap<GuildId, Server>>,
+    db: Db,
     /// Held while a player message is sent or edited, so an older state never lands on top of a newer one.
     drawing: tokio::sync::Mutex<()>,
 }
 
 impl Music {
-    pub fn new(ytdlp: Vec<String>) -> Self {
+    pub fn new(ytdlp: Vec<String>, db: Db) -> Self {
         let stream = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .build()
@@ -87,6 +90,7 @@ impl Music {
             lookup: Lookup::new(ytdlp),
             stream,
             servers: Mutex::default(),
+            db,
             drawing: tokio::sync::Mutex::default(),
         }
     }
@@ -423,9 +427,8 @@ pub async fn leave(ctx: &serenity::Context, music: &Music, guild: GuildId) -> bo
     if let Some(track) = server.as_ref().and_then(|s| s.track.as_ref()) {
         let _ = track.stop();
     }
-    if let Some((channel, message)) = server.as_ref().and_then(|s| s.panel) {
-        let _ = channel.delete_message(&ctx.http, message).await;
-    }
+    let old = music.db.call(move |c| chat::clear(c, Some(guild.get()))).await;
+    delete(ctx, old);
     let Some(voice) = voice(ctx).await else { return false };
     let in_call = voice.get(guild).is_some();
     if in_call && let Err(e) = voice.remove(guild).await {
@@ -586,7 +589,14 @@ async fn ended(
         } else {
             ""
         };
-        say(ctx, text, format!("Couldn't play {}. {why}{more}", song.label())).await;
+        say(
+            ctx,
+            music,
+            guild,
+            text,
+            format!("Couldn't play {}. {why}{more}", song.label()),
+        )
+        .await;
     }
     next(ctx, music, guild);
 }
@@ -656,16 +666,18 @@ async fn draw(ctx: &serenity::Context, music: &Music, guild: GuildId, fresh: boo
         Ok(sent) => sent.id,
         Err(e) => return eprintln!("music: couldn't post the player in {channel}: {e}"),
     };
-    let kept = match music.servers().get_mut(&guild) {
+    posted(ctx, music, guild, Kind::Player, channel, sent).await;
+    let stopped = match music.servers().get_mut(&guild) {
         Some(server) => {
             server.panel = Some((channel, sent));
-            true
+            false
         }
-        None => false, // stopped while it was being posted, which already removed the old one
+        None => true,
     };
-    let stale = if kept { old } else { Some((channel, sent)) };
-    if let Some((channel, message)) = stale {
-        let _ = channel.delete_message(&ctx.http, message).await;
+    if stopped {
+        // While it was being posted: nothing else will remove it.
+        let old = music.db.call(move |c| chat::clear(c, Some(guild.get()))).await;
+        delete(ctx, old);
     }
 }
 
@@ -703,13 +715,53 @@ async fn on_button(ctx: &serenity::Context, music: &Arc<Music>, pressed: &sereni
     }
 }
 
-async fn say(ctx: &serenity::Context, channel: ChannelId, text: String) {
+/// Notes a new music message, and deletes the ones it replaces.
+pub async fn posted(
+    ctx: &serenity::Context,
+    music: &Music,
+    guild: GuildId,
+    kind: Kind,
+    channel: ChannelId,
+    message: MessageId,
+) {
+    let new = (channel.get(), message.get());
+    let old = music.db.call(move |c| chat::replace(c, guild.get(), kind, new)).await;
+    delete(ctx, old);
+}
+
+/// Deletes music messages, without waiting for it. One that's already gone is fine.
+fn delete(ctx: &serenity::Context, places: Result<Vec<chat::Place>, crate::db::DbError>) {
+    let places = match places {
+        Ok(places) => places,
+        Err(e) => return eprintln!("music: couldn't look up old messages: {e}"),
+    };
+    let http = ctx.http.clone();
+    tokio::spawn(async move {
+        for (channel, message) in places {
+            let _ = ChannelId::new(channel)
+                .delete_message(&http, MessageId::new(message))
+                .await;
+        }
+    });
+}
+
+/// Removes what was up when the bot stopped: that music is over, and its buttons no longer work.
+pub fn tidy_after_restart(ctx: &serenity::Context, music: &Arc<Music>) {
+    let (ctx, music) = (ctx.clone(), music.clone());
+    tokio::spawn(async move {
+        let old = music.db.call(|c| chat::clear(c, None)).await;
+        delete(&ctx, old);
+    });
+}
+
+async fn say(ctx: &serenity::Context, music: &Music, guild: GuildId, channel: ChannelId, text: String) {
     let message = CreateMessage::new()
         .content(crate::mentions::fit_discord(&text))
         .flags(serenity::MessageFlags::SUPPRESS_NOTIFICATIONS)
         .allowed_mentions(CreateAllowedMentions::new());
-    if let Err(e) = channel.send_message(&ctx.http, message).await {
-        eprintln!("music: couldn't post in {channel}: {e}");
+    match channel.send_message(&ctx.http, message).await {
+        Ok(sent) => posted(ctx, music, guild, Kind::Notice, channel, sent.id).await,
+        Err(e) => eprintln!("music: couldn't post in {channel}: {e}"),
     }
 }
 

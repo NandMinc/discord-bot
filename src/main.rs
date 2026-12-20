@@ -70,8 +70,6 @@ async fn main() {
         }
     };
 
-    let music = Arc::new(music::player::Music::new(config.ytdlp));
-
     let db = match db::Db::open(&config.database_path) {
         Ok(db) => db,
         Err(e) => {
@@ -79,6 +77,8 @@ async fn main() {
             std::process::exit(1);
         }
     };
+
+    let music = Arc::new(music::player::Music::new(config.ytdlp, db.clone()));
 
     // The health check answers 503 from the start and 200 once connected. Inside a container it listens on every
     // address; the host publishes the port on 127.0.0.1 only.
@@ -121,6 +121,7 @@ async fn main() {
                 }
                 println!("Logged in as {}.", ready.user.name);
                 READY.set(true);
+                music::player::tidy_after_restart(ctx, &music);
                 Ok(Data {
                     ai,
                     db,
