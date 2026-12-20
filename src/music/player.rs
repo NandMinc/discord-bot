@@ -3,20 +3,23 @@
 //! Nothing holds the `servers` lock across an `.await`: take it, change the queue, let go, then talk to Discord. A
 //! song's `Ticket` says whether its turn is still on after the wait.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use poise::serenity_prelude as serenity;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
-use serenity::{ChannelId, GuildId, UserId};
+use serenity::{
+    ButtonStyle, ChannelId, CreateActionRow, CreateAllowedMentions, CreateButton, CreateInteractionResponse,
+    CreateInteractionResponseMessage, CreateMessage, EditMessage, GuildId, MessageId, ReactionType, UserId,
+};
 use songbird::input::{HttpRequest, Input};
 use songbird::tracks::{PlayMode, TrackHandle};
 use songbird::{Event, EventContext, EventHandler, Songbird, TrackEvent};
 use tokio::task::JoinHandle;
 
 use super::lookup::{Audio, Lookup};
-use super::{Queue, Song, Ticket, added_text};
+use super::{Panel, Press, Queue, Song, Ticket, added_text, same_call};
 use crate::{Data, Error};
 
 /// How long the bot stays in a call with nothing to play.
@@ -28,6 +31,9 @@ const MAX_FAILURES: u32 = 3;
 
 /// How long a song fetched early is good for: YouTube's addresses work for about 6 hours.
 const FRESH: Duration = Duration::from_secs(4 * 3600);
+
+/// How many fetched songs to keep, so ⏮ starts at once.
+const KEPT: usize = 5;
 
 /// A song being fetched before its turn, so there's no long silence between songs.
 struct Early {
@@ -43,7 +49,12 @@ struct Server {
     text: ChannelId,
     /// The song that's sounding. `None` while one is being fetched.
     track: Option<TrackHandle>,
+    paused: bool,
     early: Option<Early>,
+    /// The last songs fetched.
+    fetched: VecDeque<(Song, Instant, Audio)>,
+    /// The message with the buttons.
+    panel: Option<(ChannelId, MessageId)>,
     failures: u32,
     /// Set while there's nothing to play; a new one each time, so an old timer can't end a later silence early.
     idle: Option<Ticket>,
@@ -55,6 +66,8 @@ pub struct Music {
     /// Downloads the sound. No overall time limit: a song downloads as it plays.
     stream: reqwest::Client,
     servers: Mutex<HashMap<GuildId, Server>>,
+    /// Held while a player message is sent or edited, so an older state never lands on top of a newer one.
+    drawing: tokio::sync::Mutex<()>,
 }
 
 impl Music {
@@ -67,6 +80,7 @@ impl Music {
             lookup: Lookup::new(ytdlp),
             stream,
             servers: Mutex::default(),
+            drawing: tokio::sync::Mutex::default(),
         }
     }
 
@@ -82,13 +96,19 @@ impl Music {
         }
     }
 
-    /// Pauses or resumes. `false` when nothing is sounding.
-    pub fn set_paused(&self, guild: GuildId, paused: bool) -> bool {
-        let servers = self.servers();
-        let Some(track) = servers.get(&guild).and_then(|s| s.track.as_ref()) else {
+    /// Pauses or resumes; `None` switches. `false` when nothing is sounding.
+    fn set_paused(&self, guild: GuildId, paused: Option<bool>) -> bool {
+        let mut servers = self.servers();
+        let Some(server) = servers.get_mut(&guild) else {
             return false;
         };
-        if paused { track.pause() } else { track.play() }.is_ok()
+        let Some(track) = &server.track else { return false };
+        let paused = paused.unwrap_or(!server.paused);
+        let done = if paused { track.pause() } else { track.play() }.is_ok();
+        if done {
+            server.paused = paused;
+        }
+        done
     }
 }
 
@@ -176,7 +196,10 @@ pub async fn add(
             queue: Queue::default(),
             text,
             track: None,
+            paused: false,
             early: None,
+            fetched: VecDeque::new(),
+            panel: None,
             failures: 0,
             idle: None,
         });
@@ -188,6 +211,7 @@ pub async fn add(
         tokio::spawn(play(ctx.clone(), music.clone(), guild, next));
     }
     fetch_early(music, guild);
+    redraw(ctx, music, guild);
     added_text(&songs, added, name)
 }
 
@@ -206,11 +230,36 @@ pub fn skip(ctx: &serenity::Context, music: &Arc<Music>, guild: GuildId) -> Opti
     Some(skipped)
 }
 
+/// Goes back to the song before, or starts the first one over.
+fn back(ctx: &serenity::Context, music: &Arc<Music>, guild: GuildId) {
+    {
+        let mut servers = music.servers();
+        let Some(server) = servers.get_mut(&guild) else { return };
+        if !server.queue.back() {
+            return;
+        }
+        if let Some(track) = server.track.take() {
+            let _ = track.stop();
+        }
+    }
+    next(ctx, music, guild);
+}
+
+/// Pauses or resumes; `None` switches. `false` when nothing is sounding.
+pub fn set_paused(ctx: &serenity::Context, music: &Arc<Music>, guild: GuildId, paused: Option<bool>) -> bool {
+    let done = music.set_paused(guild, paused);
+    redraw(ctx, music, guild);
+    done
+}
+
 /// Empties the queue and leaves the call. `false` when there was nothing to stop.
 pub async fn leave(ctx: &serenity::Context, music: &Music, guild: GuildId) -> bool {
     let server = music.servers().remove(&guild);
     if let Some(track) = server.as_ref().and_then(|s| s.track.as_ref()) {
         let _ = track.stop();
+    }
+    if let Some((channel, message)) = server.as_ref().and_then(|s| s.panel) {
+        let _ = channel.delete_message(&ctx.http, message).await;
     }
     let Some(voice) = voice(ctx).await else { return false };
     let in_call = voice.get(guild).is_some();
@@ -230,6 +279,7 @@ fn next(ctx: &serenity::Context, music: &Arc<Music>, guild: GuildId) {
         server.idle = idle;
         (next, idle)
     };
+    redraw(ctx, music, guild);
     let (ctx, music) = (ctx.clone(), music.clone());
     if let Some(next) = next {
         tokio::spawn(play(ctx, music, guild, next));
@@ -264,15 +314,28 @@ fn fetch_early(music: &Arc<Music>, guild: GuildId) {
     });
 }
 
-/// Where to get a song's sound: fetched early, or now.
+/// Where to get a song's sound: from a moment ago (⏮), fetched early, or now.
 async fn audio(music: &Music, guild: GuildId, song: &Song) -> Result<Audio, String> {
-    let early = music.servers().get_mut(&guild).and_then(|s| s.early.take());
-    if let Some(early) = early.filter(|e| e.song == *song && e.since.elapsed() < FRESH)
-        && let Ok(result) = early.audio.await
-    {
-        return result;
+    let early = {
+        let mut servers = music.servers();
+        let server = servers.get_mut(&guild).ok_or("The music was stopped.")?;
+        server.fetched.retain(|(_, since, _)| since.elapsed() < FRESH);
+        if let Some((_, _, audio)) = server.fetched.iter().find(|(s, _, _)| s == song) {
+            return Ok(audio.clone());
+        }
+        server.early.take()
+    };
+    let (since, audio) = match early.filter(|e| e.song == *song && e.since.elapsed() < FRESH) {
+        Some(early) => (early.since, early.audio.await.map_err(|e| e.to_string())??),
+        None => (Instant::now(), music.lookup.audio(song).await?),
+    };
+    if let Some(server) = music.servers().get_mut(&guild) {
+        server.fetched.push_back((song.clone(), since, audio.clone()));
+        if server.fetched.len() > KEPT {
+            server.fetched.pop_front();
+        }
     }
-    music.lookup.audio(song).await
+    Ok(audio)
 }
 
 /// Fetches one song and starts it. Boxed, because a song's end starts the next one, which makes the type recursive.
@@ -293,10 +356,10 @@ fn play(
         };
         let Some(call) = call else {
             // The bot was taken out of the call in the meantime.
-            music.servers().remove(&guild);
+            leave(&ctx, &music, guild).await;
             return;
         };
-        let text = {
+        {
             let mut call = call.lock().await;
             let mut servers = music.servers();
             let Some(server) = servers.get_mut(&guild).filter(|s| s.queue.is_current(ticket)) else {
@@ -314,10 +377,10 @@ fn play(
                 let _ = track.add_event(Event::Track(event), handler);
             }
             server.track = Some(track);
-            server.text
-        };
+            server.paused = false;
+        }
         fetch_early(&music, guild);
-        say(&ctx, text, format!("▶ {}", song.label())).await;
+        draw(&ctx, &music, guild, true).await;
     })
 }
 
@@ -333,10 +396,13 @@ async fn ended(
     let (text, gave_up) = {
         let mut servers = music.servers();
         let Some(server) = servers.get_mut(&guild) else { return };
-        if !server.queue.finish(ticket) {
+        if !server.queue.finish(ticket, why.is_some()) {
             return; // skipped, or already handled
         }
         server.track = None;
+        if why.is_some() {
+            server.fetched.retain(|(s, _, _)| s != song); // its address may be what's wrong
+        }
         server.failures = if why.is_some() { server.failures + 1 } else { 0 };
         let gave_up = server.failures >= MAX_FAILURES;
         if gave_up {
@@ -356,11 +422,109 @@ async fn ended(
     next(ctx, music, guild);
 }
 
+fn buttons(panel: &Panel) -> Vec<CreateActionRow> {
+    let button = |press: Press, emoji: &str, works: bool| {
+        CreateButton::new(press.id())
+            .emoji(ReactionType::Unicode(emoji.into()))
+            .style(ButtonStyle::Secondary)
+            .disabled(!works)
+    };
+    let toggle = if panel.paused { "▶️" } else { "⏸️" };
+    vec![CreateActionRow::Buttons(vec![
+        button(Press::Back, "⏮️", panel.back),
+        button(Press::Toggle, toggle, panel.toggle),
+        button(Press::Next, "⏭️", panel.next),
+    ])]
+}
+
+/// Brings the player message up to date, without waiting for it.
+fn redraw(ctx: &serenity::Context, music: &Arc<Music>, guild: GuildId) {
+    let (ctx, music) = (ctx.clone(), music.clone());
+    tokio::spawn(async move { draw(&ctx, &music, guild, false).await });
+}
+
+/// Draws the player message as things are now. `fresh` (a new song) posts it again at the bottom of the chat and
+/// removes the old one; otherwise the one that's there is edited.
+async fn draw(ctx: &serenity::Context, music: &Music, guild: GuildId, fresh: bool) {
+    let _one_at_a_time = music.drawing.lock().await;
+    let (panel, old, channel) = {
+        let servers = music.servers();
+        let Some(server) = servers.get(&guild) else { return };
+        let panel = server.queue.panel(server.track.is_some(), server.paused);
+        (panel, server.panel, server.text)
+    };
+    let text = crate::mentions::fit_discord(&panel.text);
+    if !fresh {
+        let Some((channel, message)) = old else { return };
+        let edit = EditMessage::new()
+            .content(text)
+            .components(buttons(&panel))
+            .allowed_mentions(CreateAllowedMentions::new());
+        if let Err(e) = channel.edit_message(&ctx.http, message, edit).await {
+            eprintln!("music: couldn't update the player: {e}");
+        }
+        return;
+    }
+    let message = CreateMessage::new()
+        .content(text)
+        .components(buttons(&panel))
+        .flags(serenity::MessageFlags::SUPPRESS_NOTIFICATIONS)
+        .allowed_mentions(CreateAllowedMentions::new());
+    let sent = match channel.send_message(&ctx.http, message).await {
+        Ok(sent) => sent.id,
+        Err(e) => return eprintln!("music: couldn't post the player in {channel}: {e}"),
+    };
+    let kept = match music.servers().get_mut(&guild) {
+        Some(server) => {
+            server.panel = Some((channel, sent));
+            true
+        }
+        None => false, // stopped while it was being posted, which already removed the old one
+    };
+    let stale = if kept { old } else { Some((channel, sent)) };
+    if let Some((channel, message)) = stale {
+        let _ = channel.delete_message(&ctx.http, message).await;
+    }
+}
+
+/// A button on the player message. Same rule as the commands: only people in the call.
+async fn on_button(ctx: &serenity::Context, music: &Arc<Music>, pressed: &serenity::ComponentInteraction) {
+    let (Some(press), Some(guild)) = (Press::from_id(&pressed.data.custom_id), pressed.guild_id) else {
+        return;
+    };
+    let refusal = if music.servers().contains_key(&guild) {
+        same_call(channel_of(ctx, guild, pressed.user.id), bots_channel(ctx, guild).await).err()
+    } else {
+        Some("This player is over. Start again with `/play`.") // the bot restarted since
+    };
+    let response = match refusal {
+        Some(why) => {
+            CreateInteractionResponse::Message(CreateInteractionResponseMessage::new().content(why).ephemeral(true))
+        }
+        None => CreateInteractionResponse::Acknowledge,
+    };
+    if let Err(e) = pressed.create_response(&ctx.http, response).await {
+        eprintln!("music: couldn't answer a button: {e}");
+    }
+    if refusal.is_some() {
+        return;
+    }
+    match press {
+        Press::Back => back(ctx, music, guild),
+        Press::Toggle => {
+            set_paused(ctx, music, guild, None);
+        }
+        Press::Next => {
+            skip(ctx, music, guild);
+        }
+    }
+}
+
 async fn say(ctx: &serenity::Context, channel: ChannelId, text: String) {
-    let message = serenity::CreateMessage::new()
+    let message = CreateMessage::new()
         .content(crate::mentions::fit_discord(&text))
         .flags(serenity::MessageFlags::SUPPRESS_NOTIFICATIONS)
-        .allowed_mentions(serenity::CreateAllowedMentions::new());
+        .allowed_mentions(CreateAllowedMentions::new());
     if let Err(e) = channel.send_message(&ctx.http, message).await {
         eprintln!("music: couldn't post in {channel}: {e}");
     }
@@ -419,13 +583,19 @@ async fn alone(ctx: &serenity::Context, guild: GuildId) -> bool {
     !anyone_there(states, channel)
 }
 
-/// Leaves when everyone else has, and tidies up when someone disconnects the bot.
+/// The player's buttons. Also leaves when everyone else has, and tidies up when someone disconnects the bot.
 pub async fn on_event(framework: poise::FrameworkContext<'_, Data, Error>, event: &serenity::FullEvent) {
+    let (ctx, music) = (framework.serenity_context, &framework.user_data.music);
+    if let serenity::FullEvent::InteractionCreate {
+        interaction: serenity::Interaction::Component(pressed),
+    } = event
+    {
+        return on_button(ctx, music, pressed).await;
+    }
     let serenity::FullEvent::VoiceStateUpdate { new, .. } = event else {
         return;
     };
     let Some(guild) = new.guild_id else { return };
-    let (ctx, music) = (framework.serenity_context, &framework.user_data.music);
     if !music.servers().contains_key(&guild) {
         return;
     }

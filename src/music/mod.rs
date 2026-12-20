@@ -16,6 +16,8 @@ pub const MAX_PER_LINK: usize = 100;
 pub const MAX_WAITING: usize = 200;
 /// How far an upload's length may be from the song's before it's probably another version (a live one, a remix).
 const CLOSE_SECS: u64 = 5;
+/// How many played songs ⏮ can go back through.
+const MAX_PAST: usize = 50;
 /// How many waiting songs `/queue` names.
 const SHOWN: usize = 10;
 
@@ -201,6 +203,8 @@ impl Ticket {
 pub struct Queue {
     now: Option<(Ticket, Song)>,
     waiting: VecDeque<Song>,
+    /// Already played, the latest last.
+    past: VecDeque<Song>,
 }
 
 impl Queue {
@@ -230,18 +234,66 @@ impl Queue {
         self.now.as_ref().is_some_and(|(t, _)| *t == ticket)
     }
 
-    /// Ends this turn. `false` when it was already over.
-    pub fn finish(&mut self, ticket: Ticket) -> bool {
-        let current = self.is_current(ticket);
-        if current {
-            self.now = None;
+    fn remember(&mut self, song: Song) {
+        self.past.push_back(song);
+        if self.past.len() > MAX_PAST {
+            self.past.pop_front();
         }
-        current
+    }
+
+    /// Ends this turn. `false` when it was already over. A song that `failed` isn't one to go back to.
+    pub fn finish(&mut self, ticket: Ticket, failed: bool) -> bool {
+        if !self.is_current(ticket) {
+            return false;
+        }
+        if let Some((_, song)) = self.now.take()
+            && !failed
+        {
+            self.remember(song);
+        }
+        true
     }
 
     /// Ends whatever is playing and returns it.
     pub fn skip(&mut self) -> Option<Song> {
-        self.now.take().map(|(_, song)| song)
+        let (_, song) = self.now.take()?;
+        self.remember(song.clone());
+        Some(song)
+    }
+
+    /// Puts the song before this one next, and this one after it. The first song starts over instead. `false` when
+    /// nothing has played.
+    pub fn back(&mut self) -> bool {
+        let now = self.now.take().map(|(_, song)| song);
+        let before = self.past.pop_back();
+        let any = now.is_some() || before.is_some();
+        for song in now.into_iter().chain(before) {
+            self.waiting.push_front(song);
+        }
+        any
+    }
+
+    /// What the player message shows. `sounding`: the song has been fetched and started.
+    pub fn panel(&self, sounding: bool, paused: bool) -> Panel {
+        let mut text = match self.now() {
+            None => "Nothing left to play.".to_owned(),
+            Some(song) if !sounding => format!("⏳ {}", song.label()),
+            Some(song) if paused => format!("⏸ {}", song.label()),
+            Some(song) => format!("▶ {}", song.label()),
+        };
+        if let Some(song) = self.upcoming() {
+            text += &format!("\nNext: {}", song.label());
+            if self.waiting.len() > 1 {
+                text += &format!(" and {} more", self.waiting.len() - 1);
+            }
+        }
+        Panel {
+            text,
+            back: self.now.is_some() || !self.past.is_empty(),
+            toggle: self.now.is_some() && sounding,
+            next: self.now.is_some(),
+            paused,
+        }
     }
 
     /// The song after this one.
@@ -266,6 +318,42 @@ impl Queue {
             text += &format!("\n…and {} more", self.waiting.len() - SHOWN);
         }
         text
+    }
+}
+
+/// The player message: its text, and which buttons work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Panel {
+    pub text: String,
+    pub back: bool,
+    pub toggle: bool,
+    pub next: bool,
+    /// The middle button plays instead of pausing.
+    pub paused: bool,
+}
+
+/// A button on the player message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Press {
+    Back,
+    Toggle,
+    Next,
+}
+
+impl Press {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Back => "music:back",
+            Self::Toggle => "music:toggle",
+            Self::Next => "music:next",
+        }
+    }
+
+    /// Which button an ID means. `None`: some other feature's.
+    pub fn from_id(id: &str) -> Option<Self> {
+        [Self::Back, Self::Toggle, Self::Next]
+            .into_iter()
+            .find(|press| press.id() == id)
     }
 }
 
@@ -405,7 +493,7 @@ mod tests {
         let (first, playing) = queue.start().unwrap();
         assert_eq!(playing.title, "a");
         assert_eq!(queue.start(), None, "a is still playing");
-        assert!(queue.finish(first));
+        assert!(queue.finish(first, false));
         assert_eq!(queue.start().unwrap().1.title, "b");
     }
 
@@ -416,8 +504,98 @@ mod tests {
         let (old, _) = queue.start().unwrap();
         assert_eq!(queue.skip().unwrap().title, "a");
         queue.start().unwrap();
-        assert!(!queue.finish(old));
+        assert!(!queue.finish(old, false));
         assert_eq!(queue.now().unwrap().title, "b");
+    }
+
+    fn titles(queue: &Queue) -> Vec<&str> {
+        queue
+            .now()
+            .into_iter()
+            .chain(&queue.waiting)
+            .map(|s| s.title.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn back_returns_to_the_song_before_and_keeps_the_rest() {
+        let mut queue = Queue::default();
+        assert!(!queue.back(), "nothing has played");
+        queue.add(vec![song("a"), song("b"), song("c")]);
+        let (a, _) = queue.start().unwrap();
+        queue.finish(a, false);
+        queue.start();
+        assert!(queue.back());
+        queue.start();
+        assert_eq!(titles(&queue), ["a", "b", "c"]);
+        assert!(queue.back(), "no song before a: it starts over");
+        queue.start();
+        assert_eq!(titles(&queue), ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn back_works_after_the_last_song_and_after_a_skip() {
+        let mut queue = Queue::default();
+        queue.add(vec![song("a")]);
+        queue.start();
+        queue.skip();
+        assert!(queue.back());
+        queue.start();
+        assert_eq!(titles(&queue), ["a"]);
+    }
+
+    #[test]
+    fn back_passes_over_a_song_that_failed() {
+        let mut queue = Queue::default();
+        queue.add(vec![song("a"), song("broken"), song("c")]);
+        let (a, _) = queue.start().unwrap();
+        queue.finish(a, false);
+        let (broken, _) = queue.start().unwrap();
+        queue.finish(broken, true);
+        queue.start();
+        queue.back();
+        queue.start();
+        assert_eq!(titles(&queue), ["a", "c"]);
+    }
+
+    #[test]
+    fn only_so_many_played_songs_are_kept() {
+        let mut queue = Queue::default();
+        for _ in 0..MAX_PAST + 5 {
+            queue.add(vec![song("a")]);
+            queue.start();
+            queue.skip();
+        }
+        assert_eq!(queue.past.len(), MAX_PAST);
+    }
+
+    #[test]
+    fn the_panel_shows_the_state_and_only_buttons_that_work() {
+        let mut queue = Queue::default();
+        let panel = queue.panel(false, false);
+        assert_eq!((panel.back, panel.toggle, panel.next), (false, false, false));
+
+        queue.add(vec![song("a"), song("b"), song("c")]);
+        queue.start();
+        let loading = queue.panel(false, false);
+        assert_eq!(loading.text, "⏳ **a**\nNext: **b** and 1 more");
+        assert_eq!((loading.back, loading.toggle, loading.next), (true, false, true));
+        assert!(queue.panel(true, false).text.starts_with("▶ ") && queue.panel(true, false).toggle);
+        assert!(queue.panel(true, true).text.starts_with("⏸ "));
+
+        queue.clear_waiting();
+        queue.skip();
+        let over = queue.panel(false, false);
+        assert_eq!(over.text, "Nothing left to play.");
+        assert_eq!((over.back, over.toggle, over.next), (true, false, false));
+    }
+
+    #[test]
+    fn buttons_are_told_apart() {
+        for press in [Press::Back, Press::Toggle, Press::Next] {
+            assert_eq!(Press::from_id(press.id()), Some(press));
+        }
+        assert_eq!(Press::from_id("x:translate:1"), None);
     }
 
     #[test]

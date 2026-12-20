@@ -45,7 +45,7 @@ pub struct Found {
 }
 
 /// Where to download one song's sound.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Audio {
     pub url: String,
     pub headers: Vec<(String, String)>,
