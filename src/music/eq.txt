@@ -9,8 +9,9 @@
 
 # The level, too: Matt and Nathan found this comfortable with the bot's user volume at 100% (Dec 19). Keep it about this
 # loud when the filters change.
-Preamp: -33.5 dB
-Filter 1: ON LSC Fc 140 Hz Gain 2.5 dB Q 0.7
-Filter 2: ON PK Fc 280 Hz Gain 2.5 dB Q 0.8
-Filter 3: ON PK Fc 550 Hz Gain 1.5 dB Q 1.0
-Filter 4: ON PK Fc 3200 Hz Gain -1.5 dB Q 0.9
+Preamp: -32.1 dB
+Filter 1: ON LSC Fc 110 Hz Gain 5.0 dB Q 0.7
+Filter 2: ON PK Fc 240 Hz Gain 3.0 dB Q 0.8
+Filter 3: ON PK Fc 550 Hz Gain 1.0 dB Q 1.0
+Filter 4: ON PK Fc 3200 Hz Gain 1.0 dB Q 0.9
+Filter 5: ON HSC Fc 8000 Hz Gain 1.0 dB Q 0.7
