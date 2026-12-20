@@ -8,7 +8,7 @@ use serde_json::Value;
 use tokio::process::Command;
 use tokio::sync::Semaphore;
 
-use super::{Hit, MAX_PER_LINK, Request, Song, Source, best_match};
+use super::{Hit, MAX_PER_LINK, Request, Song, Source, best_match, names};
 
 /// How long one `yt-dlp` run may take.
 const TIMEOUT: Duration = Duration::from_secs(45);
@@ -76,13 +76,20 @@ impl Lookup {
     /// The songs a request means. `Err` is the reply.
     pub async fn find(&self, request: &Request) -> Result<Found, String> {
         let found = match request {
-            Request::Video(id) => {
-                let json = self.ytdlp(&["--no-playlist"], &watch(id)).await?;
-                let hit = hit(&json).ok_or("I can't play that one (is it a live stream?).")?;
-                Found {
-                    songs: vec![from_hit(hit)],
-                    name: None,
-                }
+            Request::Video(id) => Found {
+                songs: vec![self.video(id).await?],
+                name: None,
+            },
+            Request::Song(title) => {
+                let song = match self.song_id(title).await {
+                    Some(id) => self.video(&id).await.ok(),
+                    None => None,
+                };
+                let songs = match song {
+                    Some(song) => vec![song],
+                    None => self.search(title).await?.into_iter().take(1).map(from_hit).collect(),
+                };
+                Found { songs, name: None }
             }
             Request::Search(text) => Found {
                 songs: self.search(text).await?.into_iter().take(1).map(from_hit).collect(),
@@ -121,6 +128,22 @@ impl Lookup {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         tokio::time::sleep(wait(&json, now)).await;
         Ok(audio)
+    }
+
+    /// One video, with its artist where YouTube Music knows it.
+    async fn video(&self, id: &str) -> Result<Song, String> {
+        let json = self.ytdlp(&["--no-playlist"], &watch(id)).await?;
+        song(&json).ok_or_else(|| "I can't play that one (is it a live stream?).".into())
+    }
+
+    /// The song YouTube Music finds for a title. `None` on any trouble: plain YouTube is there too.
+    async fn song_id(&self, title: &str) -> Option<String> {
+        let mut url = reqwest::Url::parse("https://music.youtube.com/search").ok()?;
+        url.query_pairs_mut().append_pair("q", title);
+        url.set_fragment(Some("songs"));
+        let args = ["--flat-playlist", "--playlist-end", "1"];
+        let json = self.ytdlp(&args, url.as_str()).await.ok()?;
+        Some(hits(&json).into_iter().next()?.id)
     }
 
     async fn search(&self, words: &str) -> Result<Vec<Hit>, String> {
@@ -189,12 +212,25 @@ fn text(value: &Value) -> Option<String> {
 }
 
 fn from_hit(hit: Hit) -> Song {
+    let (title, artist) = names(&hit.title, hit.channel.as_deref());
     Song {
-        title: hit.title,
-        artist: None,
+        title,
+        artist,
         secs: hit.secs,
         source: Source::Video(hit.id),
     }
+}
+
+/// A video looked up by itself. Where YouTube Music knows it as a song, it says who it's by.
+fn song(json: &Value) -> Option<Song> {
+    let mut song = from_hit(hit(json)?);
+    let artists = json["artists"].as_array().map_or(&[][..], Vec::as_slice);
+    let artists = artists.iter().filter_map(text).collect::<Vec<_>>().join(", ");
+    if !artists.is_empty() {
+        song.title = text(&json["track"]).unwrap_or(song.title);
+        song.artist = Some(artists);
+    }
+    Some(song)
 }
 
 /// The videos in a search or playlist. Live streams, channels and deleted videos are left out.
@@ -215,6 +251,7 @@ fn hit(entry: &Value) -> Option<Hit> {
     Some(Hit {
         id: id.into(),
         title,
+        channel: text(&entry["channel"]),
         secs: entry["duration"].as_f64().map(|s| s as u64),
     })
 }
@@ -350,9 +387,25 @@ mod tests {
         let want = Hit {
             id: "ccccccccccc".into(),
             title: "Song".into(),
+            channel: None,
             secs: Some(201),
         };
         assert_eq!(hits(&json), [want]);
+    }
+
+    #[test]
+    fn a_song_gets_its_artist() {
+        let label = |title: &str, artists: Value| {
+            let json = json!({"id": "aaaaaaaaaaa", "title": title, "artists": artists});
+            song(&json).unwrap().search_text()
+        };
+        assert_eq!(label("Halo", json!(["Beyoncé"])), "Beyoncé - Halo");
+        assert_eq!(
+            label("Under Pressure", json!(["Queen", "David Bowie"])),
+            "Queen, David Bowie - Under Pressure"
+        );
+        assert_eq!(label("Adele - Hello", json!(["Adele"])), "Adele - Hello");
+        assert_eq!(label("Adele - Hello", Value::Null), "Adele - Hello");
     }
 
     #[test]
@@ -390,6 +443,24 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    #[ignore = "talks to YouTube"]
+    async fn real_titles_find_songs() {
+        let program = std::env::var("YTDLP").unwrap_or_else(|_| "yt-dlp".into());
+        let lookup = Lookup::new(program.split_whitespace().map(str::to_owned).collect());
+        let check = async |title: &str, artist: &str| {
+            let found = lookup.find(&crate::music::parse_wish(title).unwrap()).await.unwrap();
+            println!("{title}: {}", found.songs[0].label());
+            assert!(found.songs[0].search_text().contains(artist), "{title}");
+        };
+        tokio::join!(
+            check("playing god", "Polyphia"),
+            check("halo", "Beyonc"),
+            check("me & mrs jones", "Billy Paul"),
+            check("don't stop me now", "Queen")
+        );
+    }
+
     /// The real YouTube and Spotify, by hand only (CI's addresses are often blocked):
     /// `YTDLP="yt-dlp --js-runtimes node" cargo test real_ -- --ignored --nocapture`
     #[tokio::test]
@@ -408,12 +479,8 @@ mod tests {
             );
             assert!(found.songs.len() >= at_least);
             let audio = lookup.audio(first).await.unwrap();
-            let ready = crate::music::player::input(reqwest::Client::new(), audio)
-                .make_playable_async(
-                    songbird::input::codecs::get_codec_registry(),
-                    songbird::input::codecs::get_probe(),
-                )
-                .await;
+            let sound = crate::music::eq::Sound::new(crate::music::eq::Preset::Tuned);
+            let ready = crate::music::eq::tune(crate::music::player::input(reqwest::Client::new(), audio), sound).await;
             assert!(ready.unwrap().is_playable(), "{first:?}");
         };
         tokio::join!(

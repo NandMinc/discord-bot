@@ -78,6 +78,11 @@ async fn main() {
         }
     };
 
+    if let Some(folder) = config.tuning_dir {
+        let folder = std::path::PathBuf::from(folder);
+        tokio::spawn(music::eq::follow(folder.join("eq.txt"), music::eq::apply));
+        tokio::spawn(music::eq::follow(folder.join("duck.txt"), music::duck::apply));
+    }
     let music = Arc::new(music::player::Music::new(config.ytdlp, db.clone()));
 
     // The health check answers 503 from the start and 200 once connected. Inside a container it listens on every
@@ -144,13 +149,40 @@ async fn main() {
         .register_songbird_from_config(songbird::Config::default().decode_mode(songbird::driver::DecodeMode::Pass))
         .await;
     let result = match client {
-        Ok(mut client) => client.start().await,
+        Ok(mut client) => {
+            // Asked to stop (an update, or Ctrl+C): sign off properly, so Discord takes the bot out of its calls at
+            // once and the next start can join them again. Music carries on there (`src/music/session.rs`).
+            let shards = client.shard_manager.clone();
+            tokio::spawn(async move {
+                asked_to_stop().await;
+                println!("Stopping.");
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(3), shards.shutdown_all()).await;
+                std::process::exit(0);
+            });
+            client.start().await
+        }
         Err(e) => Err(e),
     };
     if let Err(e) = result {
         eprintln!("The bot stopped: {e}");
         std::process::exit(1);
     }
+}
+
+/// Waits for the host (SIGTERM) or Ctrl+C to ask the bot to stop. Without this, the first process in a container
+/// ignores SIGTERM, and every update waited 10 seconds before killing it.
+async fn asked_to_stop() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = terminate.recv() => return,
+                _ = tokio::signal::ctrl_c() => return,
+            }
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 /// Keeps `READY` in step with the gateway connection.

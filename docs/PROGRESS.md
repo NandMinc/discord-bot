@@ -48,6 +48,12 @@ Each PR updates its task's row and adds a log line.
 
 ## Log (newest first)
 
+- **Dec 19 (#51) [Nathan's Claude]:** `/eq` picks a sound. The normal one is tuned in `src/music/eq.txt`; a running test bot follows
+  the file as you save it.
+
+- **Dec 19 (#51) [Nathan's Claude]:** Music carries on after a restart (migration 4), and the bot stops at once when asked
+  (SIGTERM). A merge that changes nothing in the image no longer restarts the live bot (`.github/publish.sh`).
+
 - **Dec 19 (#62) [Nathan's Claude]:** Mentions can queue music: the AI names the songs on hidden `PLAY:` lines. In
   `src/mentions.rs` only the AI call in `Route::Ask` changed.
 - **Dec 19 (#64) [Nathan's Claude]:** `node tools/dev.mjs` runs your own test bot on your PC. **Matt:** the steps are in

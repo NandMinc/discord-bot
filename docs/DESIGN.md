@@ -327,24 +327,37 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
   first answer is often a TV performance.
 - **Links are never passed on.** `music::parse` takes only the ID out of a link, from a fixed list of sites, so nobody
   can make the bot fetch some other address. `yt-dlp` runs without the bot's token and keys in its environment.
-- **Who controls it:** anyone in the same call. At most 100 songs a link and 200 waiting. The queue is in memory, so a
-  restart (every deploy) stops the music.
+- **Who controls it:** anyone in the same call. At most 100 songs a link and 200 waiting. The queue is saved after
+  every change (`music_sessions`), so after a restart the bot joins again and carries on, if it was gone for less than 10
+  minutes and someone is still in the call. The song that was playing starts over; what ⏮ could go back to is lost.
 - **The player message** names the song and the next one, with ⏮ ⏯ ⏭ buttons for anyone in the call. Each new song
   posts it again at the bottom of the chat and removes the old one; it goes away when the bot leaves. ⏮ goes back one
   song (the first starts over), through the last 50. The last 5 songs stay fetched, so going back is instant.
 - **The chat stays tidy:** a new reply removes the one before; a new song's player removes the old player and the
   replies. "Couldn't play" stays until the next reply. Leaving the call or restarting removes them all, so their IDs are
   in the database (`music_messages`). Only the bot's own music messages are ever deleted.
+- **The sound:** `/eq` picks a preset for the server, until the bot leaves. `tuned` is the normal one, set by Matt's ear
+  (`src/music/eq.txt`); `none` is the original at about the same loudness; `phonk` (`phonk.txt`, far too much bass) works
+  but isn't suggested, since Nathan wants it hidden. The files are in Equalizer APO's format. They also set the level,
+  about 30 dB under the original, so that 100% is a comfortable user volume (before, people turned the bot down to about
+  30%). A test bot follows `eq.txt` as it's saved, so it's tuned while music plays. The equalizer wraps each song's
+  decoder (`eq.rs`), so the sound is always decoded and encoded again instead of passed on. If it sounds hollow to
+  someone, ask about Discord's spatial audio first.
 - **In plain words:** "@bot play some songs by Polyphia" or "add RIP to the q". The AI that answers mentions names the
   songs on hidden `PLAY:` lines in the same answer (`src/music/wish.rs`), so it costs no extra request and works with any
-  AI. It sees the recent messages and the queue, so short names make sense. At most 10 songs a message, or a link. The
+  AI. It sees the recent messages and the queue, so short names make sense. At most 10 songs a message, or a link. A
+  `QUEUE:` line replaces or clears the queue; nothing is taken away until a new song has been found. The AI
+  doesn't guess artists: a title alone is looked for among YouTube Music's songs, then on YouTube. The
   note under the reply comes from the bot, not the AI: it names what was really found and added.
-- **Ducking** (off by default): the music drops to 20% while someone talks, once the sound
-  has gone on for half a second (so a click or a flickering microphone does nothing). Switched with a button on the player or
-  `/play`'s `duck` option, until the bot leaves. **The bot can't hear what's said:** it only notices that sound is
-  arriving and never decrypts it (`DecodeMode::Pass`). That also avoids songbird's open bug with receiving encrypted
-  sound (its #310). While it's off the bot is deafened and gets nothing. It can't tell loud from soft, so an open
-  microphone with background noise keeps the music down; another bot playing sound does too.
+- **Ducking** (off by default): the music goes down to about 40% while someone talks. Switched with a button on the player
+  or `/play`'s `duck` option, until the bot leaves. The numbers are in `src/music/duck.txt`, which a test bot follows as
+  it's saved. **The bot can't hear what's said:** it only sees who sends packets and how big they are, and never decrypts
+  them (`DecodeMode::Pass`). That also avoids songbird's open bug with receiving encrypted sound (its #310). While it's
+  off the bot is deafened and gets nothing.
+  The size tells a voice from a keyboard or a chair, since Discord spends far more data on a voice (`duck.rs` has what was
+  measured); how big depends on the channel's bitrate, and only 64 kbps was measured. Smaller sound counts after 2 s, for
+  phones and soft voices, and stops counting after 25 s without a pause: that's a microphone left open. Another bot
+  playing sound counts as a person too.
 - **It leaves** after 3 minutes with nothing to play, or 30 s with nobody listening. Three failures in a row empty the
   queue.
 - **The next song is fetched while one plays**, not earlier, because YouTube's addresses expire. The first song takes
