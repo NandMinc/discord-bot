@@ -389,8 +389,8 @@ pub async fn listen_to(
     } else {
         format!(
             "Following {name}, but I see no music in their Discord status yet. I'll start when I do.\n\
-             Spotify: Discord's User Settings > Connections > Spotify, with \"Display Spotify as your status\" on.\n\
-             YouTube Music: needs a browser extension that shows it in Discord, like PreMiD."
+             It follows Spotify: Discord's User Settings > Connections > Spotify, with \"Display Spotify as your status\" \
+             on. For YouTube Music, use /play with a link instead."
         )
     };
     follow_on(ctx, music, guild, user, heard);
