@@ -23,6 +23,7 @@ use super::chat::{self, Kind};
 use super::duck::Ducker;
 use super::follow::{self, Change, Follow, Heard};
 use super::lookup::{Audio, Lookup};
+use super::session::{self, Session};
 use super::{Panel, Press, Queue, Song, Ticket, added_text, same_call};
 use crate::db::Db;
 use crate::{Data, Error};
@@ -51,9 +52,16 @@ struct Early {
     audio: JoinHandle<Result<Audio, String>>,
 }
 
+/// How often the saved music is marked as still going.
+const STILL_HERE: Duration = Duration::from_secs(60);
+
 /// One server's music.
 struct Server {
     queue: Queue,
+    /// The voice channel it's in.
+    voice: ChannelId,
+    /// The next song starts paused: it was paused when the bot restarted.
+    start_paused: bool,
     /// Where to say what's playing: the channel of the last `/play`.
     text: ChannelId,
     /// The song that's sounding. `None` while one is being fetched.
@@ -207,6 +215,8 @@ async fn join(
     let mut servers = music.servers();
     let server = servers.entry(guild).or_insert_with(|| Server {
         queue: Queue::default(),
+        voice: channel,
+        start_paused: false,
         text,
         track: None,
         paused: false,
@@ -218,6 +228,7 @@ async fn join(
         failures: 0,
         idle: None,
     });
+    server.voice = channel;
     server.text = text;
     server.idle = None;
     Ok(())
@@ -522,6 +533,13 @@ pub async fn leave(ctx: &serenity::Context, music: &Music, guild: GuildId) -> bo
     if let Some(track) = server.as_ref().and_then(|s| s.track.as_ref()) {
         let _ = track.stop();
     }
+    {
+        // After any drawing that's under way, which would save it again.
+        let _drawn = music.drawing.lock().await;
+        if let Err(e) = music.db.call(move |c| session::forget(c, guild.get())).await {
+            eprintln!("music: couldn't forget what was playing: {e}");
+        }
+    }
     let old = music.db.call(move |c| chat::clear(c, Some(guild.get()))).await;
     delete(ctx, old);
     let Some(voice) = voice(ctx).await else { return false };
@@ -644,7 +662,9 @@ fn play(
                 let _ = track.add_event(Event::Track(event), handler);
             }
             // They may have paused while it was being fetched.
-            server.paused = server.follow.as_ref().is_some_and(Follow::is_paused) && track.pause().is_ok();
+            let pause =
+                std::mem::take(&mut server.start_paused) || server.follow.as_ref().is_some_and(Follow::is_paused);
+            server.paused = pause && track.pause().is_ok();
             server.track = Some(track);
         }
         fetch_early(&music, guild);
@@ -735,6 +755,8 @@ fn redraw(ctx: &serenity::Context, music: &Arc<Music>, guild: GuildId) {
 /// removes the old one; otherwise the one that's there is edited.
 async fn draw(ctx: &serenity::Context, music: &Music, guild: GuildId, fresh: bool) {
     let _one_at_a_time = music.drawing.lock().await;
+    // Everything that changes the music ends up here, so this is where it's saved.
+    save(music, guild).await;
     let (panel, old, channel) = {
         let servers = music.servers();
         let Some(server) = servers.get(&guild) else { return };
@@ -851,6 +873,78 @@ fn delete(ctx: &serenity::Context, places: Result<Vec<chat::Place>, crate::db::D
     });
 }
 
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Saves a server's music, for `carry_on` after a restart.
+async fn save(music: &Music, guild: GuildId) {
+    let session = match music.servers().get(&guild) {
+        None => return,
+        Some(server) => Session {
+            voice: server.voice.get(),
+            text: server.text.get(),
+            songs: server.queue.songs(),
+            paused: server.paused || server.start_paused,
+            duck: server.duck.is_some(),
+            follow: server.follow.as_ref().map(|f| (f.user.get(), f.name.clone())),
+        },
+    };
+    let saved = music
+        .db
+        .call(move |c| session::save(c, guild.get(), &session, unix_now()));
+    if let Err(e) = saved.await {
+        eprintln!("music: couldn't save what's playing: {e}");
+    }
+}
+
+/// After a restart: joins the calls it was in and goes on with the music, where someone is still there to hear it.
+fn carry_on(ctx: &serenity::Context, music: &Arc<Music>) {
+    let (ctx, music) = (ctx.clone(), music.clone());
+    tokio::spawn(async move {
+        let sessions = match music.db.call(|c| session::take(c, unix_now())).await {
+            Ok(sessions) => sessions,
+            Err(e) => return eprintln!("music: couldn't read what was playing: {e}"),
+        };
+        for (guild, session) in sessions {
+            let (guild, channel) = (GuildId::new(guild), ChannelId::new(session.voice));
+            let place = (guild, channel, ChannelId::new(session.text));
+            if music.servers().contains_key(&guild) || nobody_in(&ctx, guild, channel) {
+                continue; // someone was quicker, or everyone left
+            }
+            println!("music: carrying on with {} songs", session.songs.len());
+            let done = match &session.follow {
+                Some((user, name)) => {
+                    listen_to(&ctx, &music, place, UserId::new(*user), name).await;
+                    Ok(String::new())
+                }
+                None => add(&ctx, &music, place, session.songs, None).await,
+            };
+            if let Err(why) = done {
+                eprintln!("music: couldn't carry on: {why}");
+                continue;
+            }
+            if session.paused
+                && session.follow.is_none()
+                && let Some(server) = music.servers().get_mut(&guild)
+            {
+                server.start_paused = true;
+            }
+            if session.duck {
+                set_duck(&ctx, &music, guild, Some(true)).await;
+            }
+        }
+        loop {
+            tokio::time::sleep(STILL_HERE).await;
+            if let Err(e) = music.db.call(|c| session::touch(c, unix_now())).await {
+                eprintln!("music: couldn't mark the music as still going: {e}");
+            }
+        }
+    });
+}
+
 /// Removes what was up when the bot stopped: that music is over, and its buttons no longer work.
 pub fn tidy_after_restart(ctx: &serenity::Context, music: &Arc<Music>) {
     let (ctx, music) = (ctx.clone(), music.clone());
@@ -909,9 +1003,14 @@ fn anyone_there<C: PartialEq>(states: impl IntoIterator<Item = (Option<C>, Optio
 
 /// Whether the bot sits in a call with nobody to hear it.
 async fn alone(ctx: &serenity::Context, guild: GuildId) -> bool {
-    let Some(channel) = bots_channel(ctx, guild).await else {
-        return false;
-    };
+    match bots_channel(ctx, guild).await {
+        Some(channel) => nobody_in(ctx, guild, channel),
+        None => false,
+    }
+}
+
+/// Whether a voice channel has nobody in it but bots.
+fn nobody_in(ctx: &serenity::Context, guild: GuildId, channel: ChannelId) -> bool {
     let me = ctx.cache.current_user().id;
     let Some(guild) = ctx.cache.guild(guild) else {
         return false;
@@ -939,6 +1038,9 @@ pub async fn on_event(framework: poise::FrameworkContext<'_, Data, Error>, event
         }
         return;
     }
+    if let serenity::FullEvent::CacheReady { .. } = event {
+        return carry_on(ctx, music); // only now does it know who is in which call
+    }
     let serenity::FullEvent::VoiceStateUpdate { new, .. } = event else {
         return;
     };
@@ -949,6 +1051,12 @@ pub async fn on_event(framework: poise::FrameworkContext<'_, Data, Error>, event
     if new.user_id == ctx.cache.current_user().id && new.channel_id.is_none() {
         leave(ctx, music, guild).await;
         return;
+    }
+    if new.user_id == ctx.cache.current_user().id
+        && let Some(channel) = new.channel_id
+        && let Some(server) = music.servers().get_mut(&guild)
+    {
+        server.voice = channel; // someone moved it
     }
     let here = bots_channel(ctx, guild).await;
     let gone = {

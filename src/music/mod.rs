@@ -9,6 +9,7 @@ pub mod duck;
 pub mod follow;
 pub mod lookup;
 pub mod player;
+pub mod session;
 pub mod wish;
 
 use std::collections::VecDeque;
@@ -228,6 +229,11 @@ impl Queue {
         let song = self.waiting.pop_front()?;
         self.now = Some((Ticket::issue(), song));
         self.now.clone()
+    }
+
+    /// The song that's playing, then those waiting.
+    pub fn songs(&self) -> Vec<Song> {
+        self.now().into_iter().chain(&self.waiting).cloned().collect()
     }
 
     pub fn now(&self) -> Option<&Song> {
@@ -507,6 +513,16 @@ mod tests {
         assert_eq!(queue.start(), None, "a is still playing");
         assert!(queue.finish(first, false));
         assert_eq!(queue.start().unwrap().1.title, "b");
+    }
+
+    #[test]
+    fn what_is_saved_starts_with_the_song_thats_playing() {
+        let mut queue = Queue::default();
+        assert!(queue.songs().is_empty());
+        queue.add(vec![song("a"), song("b"), song("c")]);
+        queue.start();
+        let saved: Vec<String> = queue.songs().into_iter().map(|s| s.title).collect();
+        assert_eq!(saved, ["a", "b", "c"]);
     }
 
     #[test]

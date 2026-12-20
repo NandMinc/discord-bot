@@ -178,15 +178,16 @@ jobs:
       contents: read
       packages: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # publish.sh compares with the commit that's live
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Move :main to the PR's image
-        env:
-          IMAGE: ${{ needs.gate.outputs.image }}
-        run: docker buildx imagetools create -t "${IMAGE%:*}:main" "$IMAGE"
+      - name: Move :main to the PR's image, if the bot changed
+        run: bash .github/publish.sh "${{ needs.gate.outputs.image }}"
 
   # Otherwise: moves :main to this commit's image once the tests passed and the image was built and checked. A broken
   # push never becomes :main.
@@ -199,11 +200,14 @@ jobs:
       contents: read
       packages: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # publish.sh compares with the commit that's live
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Move :main to this commit's image
-        run: docker buildx imagetools create -t "${{ needs.image.outputs.image }}:main" "${{ needs.image.outputs.image }}:${{ github.sha }}"
+      - name: Move :main to this commit's image, if the bot changed
+        run: bash .github/publish.sh "${{ needs.image.outputs.image }}:${{ github.sha }}"

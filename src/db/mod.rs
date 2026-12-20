@@ -20,6 +20,8 @@ const MIGRATIONS: &[&str] = &[
     crate::roles::MIGRATION,
     // 3: music's messages (#51).
     crate::music::chat::MIGRATION,
+    // 4: music that carries on after a restart (#51).
+    crate::music::session::MIGRATION,
 ];
 
 /// A handle to the database, cheap to clone.
