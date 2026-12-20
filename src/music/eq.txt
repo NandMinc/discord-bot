@@ -1,0 +1,8 @@
+# How the bot's music sounds, tuned by Matt's ear. Equalizer APO's format, so a preset from there can be pasted in.
+#
+#   Filter 1: ON PK Fc 100 Hz Gain 3 dB Q 1.0      PK = a bump or dip around Fc (a higher Q is narrower)
+#                                                  LSC / HSC = everything below / above Fc; HPQ / LPQ = cut it off
+#   Preamp: -3 dB                                  overall level; without it, the largest boost is taken off
+#   Bypass: ON                                     switches it all off, to compare
+#
+# With `node tools/dev.mjs` running, saving this file changes the sound within a second.

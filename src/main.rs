@@ -78,6 +78,9 @@ async fn main() {
         }
     };
 
+    if let Some(path) = config.eq_file {
+        tokio::spawn(music::eq::follow(path));
+    }
     let music = Arc::new(music::player::Music::new(config.ytdlp, db.clone()));
 
     // The health check answers 503 from the start and 200 once connected. Inside a container it listens on every
@@ -141,7 +144,11 @@ async fn main() {
     let client = serenity::ClientBuilder::new(&config.token, intents)
         .framework(framework)
         // Pass: voices are never decrypted. The bot only notices that someone is talking (ducking, src/music/).
-        .register_songbird_from_config(songbird::Config::default().decode_mode(songbird::driver::DecodeMode::Pass))
+        .register_songbird_from_config(
+            songbird::Config::default()
+                .decode_mode(songbird::driver::DecodeMode::Pass)
+                .codec_registry(music::eq::codecs()),
+        )
         .await;
     let result = match client {
         Ok(mut client) => {

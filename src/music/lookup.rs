@@ -409,10 +409,7 @@ mod tests {
             assert!(found.songs.len() >= at_least);
             let audio = lookup.audio(first).await.unwrap();
             let ready = crate::music::player::input(reqwest::Client::new(), audio)
-                .make_playable_async(
-                    songbird::input::codecs::get_codec_registry(),
-                    songbird::input::codecs::get_probe(),
-                )
+                .make_playable_async(crate::music::eq::codecs(), songbird::input::codecs::get_probe())
                 .await;
             assert!(ready.unwrap().is_playable(), "{first:?}");
         };

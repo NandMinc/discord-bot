@@ -6,6 +6,7 @@
 
 pub mod chat;
 pub mod duck;
+pub mod eq;
 pub mod follow;
 pub mod lookup;
 pub mod player;

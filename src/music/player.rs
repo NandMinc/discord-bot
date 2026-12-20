@@ -21,6 +21,7 @@ use tokio::task::JoinHandle;
 
 use super::chat::{self, Kind};
 use super::duck::Ducker;
+use super::eq;
 use super::follow::{self, Change, Follow, Heard};
 use super::lookup::{Audio, Lookup};
 use super::session::{self, Session};
@@ -460,7 +461,7 @@ impl EventHandler for Listener {
                     && let Some(volume) = server.duck.as_mut().and_then(|duck| duck.step(talking))
                     && let Some(track) = &server.track
                 {
-                    let _ = track.set_volume(volume);
+                    let _ = track.set_volume(volume * eq::volume());
                 }
             }
             _ => {}
@@ -480,7 +481,7 @@ pub async fn set_duck(ctx: &serenity::Context, music: &Arc<Music>, guild: GuildI
         }
         server.duck = on.then(Ducker::new);
         if let Some(track) = &server.track {
-            let _ = track.set_volume(1.0);
+            let _ = track.set_volume(eq::volume());
         }
         on
     };
@@ -648,9 +649,9 @@ fn play(
                 return; // skipped or stopped while it was being fetched
             };
             let track = call.play_only_input(input(music.stream.clone(), audio));
-            if let Some(duck) = &server.duck {
-                let _ = track.set_volume(duck.volume()); // someone may be talking as it starts
-            }
+            // Someone may be talking as it starts.
+            let duck = server.duck.as_ref().map_or(1.0, Ducker::volume);
+            let _ = track.set_volume(duck * eq::volume());
             for event in [TrackEvent::End, TrackEvent::Error] {
                 let handler = Ended {
                     ctx: ctx.clone(),

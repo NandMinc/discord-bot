@@ -90,6 +90,7 @@ function main(argv) {
     PATH: `${bin}${delimiter}${process.env.PATH ?? process.env.Path}`,
     YTDLP: 'yt-dlp --js-runtimes node',
     HEALTH_PORT: '18080', // 8080 is often taken
+    EQ_FILE: join(root, 'src', 'music', 'eq.txt'), // saving it changes the sound at once
   };
   if (process.platform === 'win32') delete env.Path; // the same variable to Windows: only one may be passed on
   const bot = spawn('cargo', ['run'], { cwd: root, env, stdio: 'inherit' });

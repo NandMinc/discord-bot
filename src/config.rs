@@ -33,6 +33,8 @@ pub struct Config {
     /// The `yt-dlp` command, split at spaces (`YTDLP`, default `yt-dlp`): see `src/music/`. Without the program
     /// the bot still runs, and `/play` says so.
     pub ytdlp: Vec<String>,
+    /// A tuning file to follow as it changes (`EQ_FILE`), for a test bot: see `src/music/eq.rs`. Unset: the built-in one.
+    pub eq_file: Option<String>,
 }
 
 /// Settings for Gemini's free tier.
@@ -89,6 +91,7 @@ impl fmt::Debug for Config {
             .field("database_path", &self.database_path)
             .field("gemini", &self.gemini)
             .field("ytdlp", &self.ytdlp)
+            .field("eq_file", &self.eq_file)
             .finish()
     }
 }
@@ -156,6 +159,7 @@ impl Config {
             database_path,
             gemini,
             ytdlp: ytdlp.split_whitespace().map(str::to_owned).collect(),
+            eq_file: read("EQ_FILE"),
         })
     }
 
@@ -189,6 +193,7 @@ mod tests {
                 health_port: DEFAULT_HEALTH_PORT,
                 database_path: DEFAULT_DATABASE_PATH.into(),
                 ytdlp: vec!["yt-dlp".into()],
+                eq_file: None,
             }
         );
     }
@@ -244,6 +249,7 @@ mod tests {
                 health_port: DEFAULT_HEALTH_PORT,
                 database_path: DEFAULT_DATABASE_PATH.into(),
                 ytdlp: vec![DEFAULT_YTDLP.into()],
+                eq_file: None,
             }
         );
     }
@@ -315,6 +321,7 @@ mod tests {
             health_port: 8080,
             database_path: "bot.db".into(),
             ytdlp: vec![DEFAULT_YTDLP.into()],
+            eq_file: None,
             gemini: Some(GeminiConfig {
                 api_key: "secret-key".into(),
                 model: "m".into(),

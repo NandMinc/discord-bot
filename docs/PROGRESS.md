@@ -48,6 +48,9 @@ Each PR updates its task's row and adds a log line.
 
 ## Log (newest first)
 
+- **Dec 19 (#51) [Nathan's Claude]:** The music's sound can be tuned in `src/music/eq.txt`; a running test bot follows
+  the file as you save it.
+
 - **Dec 19 (#51) [Nathan's Claude]:** Music carries on after a restart (migration 4), and the bot stops at once when asked
   (SIGTERM). A merge that changes nothing in the image no longer restarts the live bot (`.github/publish.sh`).
 

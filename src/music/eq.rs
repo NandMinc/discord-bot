@@ -1,0 +1,474 @@
+//! The sound's tuning (#51): an equalizer set by ear, the same for everyone, written in `eq.txt` in Equalizer APO's
+//! format. It sits inside the decoders: songbird gets sound that's already tuned.
+//!
+//! The file is built into the bot. A test bot (`tools/dev.mjs`) reads it from disk instead and follows every change
+//! within a second, so it can be tuned while music plays.
+
+use std::f64::consts::{FRAC_1_SQRT_2, TAU};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, PoisonError, RwLock};
+use std::time::Duration;
+
+use symphonia::core::audio::{AsAudioBufferRef, AudioBuffer, AudioBufferRef, Signal};
+use symphonia::core::codecs::{
+    CodecDescriptor, CodecParameters, CodecRegistry, Decoder, DecoderOptions, FinalizeResult,
+};
+use symphonia::core::errors::Result as DecodeResult;
+use symphonia::core::formats::Packet;
+
+/// The tuning the bot ships with.
+const SHIPPED: &str = include_str!("eq.txt");
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Shape {
+    Peak,
+    LowShelf,
+    HighShelf,
+    LowPass,
+    HighPass,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Filter {
+    shape: Shape,
+    hz: f64,
+    db: f64,
+    q: f64,
+}
+
+/// A whole tuning. The default is flat: the sound as it comes.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Tuning {
+    preamp_db: f64,
+    filters: Vec<Filter>,
+}
+
+impl Tuning {
+    pub fn is_flat(&self) -> bool {
+        self.preamp_db == 0.0 && self.filters.is_empty()
+    }
+}
+
+/// The number after `name` in a line's words, within limits.
+fn number(words: &[&str], name: &str, limits: std::ops::RangeInclusive<f64>) -> Result<Option<f64>, String> {
+    let Some(at) = words.iter().position(|w| w.eq_ignore_ascii_case(name)) else {
+        return Ok(None);
+    };
+    let value: Option<f64> = words.get(at + 1).and_then(|w| w.parse().ok());
+    match value {
+        Some(value) if limits.contains(&value) => Ok(Some(value)),
+        _ => Err(format!(
+            "{name} needs a number from {} to {}",
+            limits.start(),
+            limits.end()
+        )),
+    }
+}
+
+fn filter(words: &[&str]) -> Result<Option<Filter>, String> {
+    match words.first() {
+        Some(w) if w.eq_ignore_ascii_case("off") => return Ok(None),
+        Some(w) if w.eq_ignore_ascii_case("on") => {}
+        _ => return Err("a filter starts with ON or OFF".into()),
+    }
+    let kind = words.get(1).map(|w| w.to_ascii_uppercase()).unwrap_or_default();
+    let shape = match kind.as_str() {
+        "PK" | "PEQ" => Shape::Peak,
+        "LS" | "LSC" => Shape::LowShelf,
+        "HS" | "HSC" => Shape::HighShelf,
+        "LP" | "LPQ" => Shape::LowPass,
+        "HP" | "HPQ" => Shape::HighPass,
+        _ => return Err(format!("{kind:?} isn't a filter I know (PK, LSC, HSC, LPQ, HPQ)")),
+    };
+    Ok(Some(Filter {
+        shape,
+        hz: number(words, "Fc", 10.0..=20_000.0)?.ok_or("a filter needs Fc")?,
+        db: number(words, "Gain", -30.0..=30.0)?.unwrap_or(0.0),
+        q: number(words, "Q", 0.05..=30.0)?.unwrap_or(FRAC_1_SQRT_2),
+    }))
+}
+
+/// Reads a tuning. Without a `Preamp` line, the sound is turned down by the largest boost, so it can't distort.
+/// `Bypass: ON` switches everything off, to compare. `Err` names the line.
+pub fn parse(text: &str) -> Result<Tuning, String> {
+    let mut tuning = Tuning::default();
+    let (mut preamp, mut bypass) = (None, false);
+    for (i, line) in text.lines().enumerate() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let wrong = |why: String| format!("line {}: {why}", i + 1);
+        let (name, rest) = line.split_once(':').ok_or_else(|| wrong("no \":\"".into()))?;
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        match name
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "preamp" => {
+                let db: Option<f64> = words.first().and_then(|w| w.parse().ok());
+                let db = db.filter(|db| (-40.0..=12.0).contains(db));
+                preamp = Some(db.ok_or_else(|| wrong("Preamp needs a number from -40 to 12".into()))?);
+            }
+            "bypass" => bypass = words.first().is_some_and(|w| w.eq_ignore_ascii_case("on")),
+            "filter" => tuning.filters.extend(filter(&words).map_err(wrong)?),
+            other => return Err(wrong(format!("I don't know {other:?}"))),
+        }
+    }
+    if bypass {
+        return Ok(Tuning::default());
+    }
+    let boost = tuning.filters.iter().map(|f| f.db).fold(0.0, f64::max);
+    tuning.preamp_db = preamp.unwrap_or(0.0 - boost);
+    Ok(tuning)
+}
+
+static TUNING: LazyLock<RwLock<Tuning>> = LazyLock::new(|| RwLock::new(parse(SHIPPED).unwrap_or_default()));
+/// Goes up with every change, so decoders notice without taking the lock for each packet.
+static VERSION: AtomicU64 = AtomicU64::new(1);
+
+fn current() -> Tuning {
+    TUNING.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+fn set(tuning: Tuning) {
+    *TUNING.write().unwrap_or_else(PoisonError::into_inner) = tuning;
+    VERSION.fetch_add(1, Ordering::Release);
+}
+
+/// What to multiply a track's volume by. At exactly full volume songbird sends the original sound on without decoding
+/// it, so it would skip the tuning: this keeps it a hair below, unless there's nothing to tune.
+pub fn volume() -> f32 {
+    static FOLLOWING: AtomicU64 = AtomicU64::new(0);
+    // Once it has changed (a test bot), any track may get a tuning while it plays.
+    let changed = VERSION.load(Ordering::Acquire) > 1;
+    if changed {
+        FOLLOWING.store(1, Ordering::Relaxed);
+    }
+    if FOLLOWING.load(Ordering::Relaxed) == 0 && current().is_flat() {
+        1.0
+    } else {
+        0.999
+    }
+}
+
+/// Follows a tuning file on disk, for a test bot. A mistake in it is printed, and the last good tuning stays.
+pub async fn follow(path: String) {
+    println!("EQ: following {path}");
+    let mut last = None;
+    loop {
+        if let Ok(text) = tokio::fs::read_to_string(&path).await
+            && last.as_ref() != Some(&text)
+        {
+            match parse(&text) {
+                Ok(tuning) => {
+                    println!(
+                        "EQ: {} filters, preamp {:.1} dB",
+                        tuning.filters.len(),
+                        tuning.preamp_db
+                    );
+                    set(tuning);
+                }
+                Err(why) => println!("EQ: {why}; keeping the last one"),
+            }
+            last = Some(text);
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
+/// One filter at work on one channel (a biquad; the formulas are Robert Bristow-Johnson's cookbook).
+#[derive(Debug, Clone, Copy, Default)]
+struct Biquad {
+    b: [f64; 3],
+    a: [f64; 2],
+    z: [f64; 2],
+}
+
+impl Biquad {
+    fn new(filter: &Filter, rate: f64) -> Self {
+        // Just under half the sample rate is the highest there is.
+        let w = TAU * filter.hz.min(rate * 0.49) / rate;
+        let (sin, cos) = w.sin_cos();
+        let alpha = sin / (2.0 * filter.q);
+        let amp = 10f64.powf(filter.db / 40.0);
+        let root = 2.0 * amp.sqrt() * alpha;
+        let (b, a) = match filter.shape {
+            Shape::Peak => (
+                [1.0 + alpha * amp, -2.0 * cos, 1.0 - alpha * amp],
+                [1.0 + alpha / amp, -2.0 * cos, 1.0 - alpha / amp],
+            ),
+            Shape::LowShelf => (
+                [
+                    amp * ((amp + 1.0) - (amp - 1.0) * cos + root),
+                    2.0 * amp * ((amp - 1.0) - (amp + 1.0) * cos),
+                    amp * ((amp + 1.0) - (amp - 1.0) * cos - root),
+                ],
+                [
+                    (amp + 1.0) + (amp - 1.0) * cos + root,
+                    -2.0 * ((amp - 1.0) + (amp + 1.0) * cos),
+                    (amp + 1.0) + (amp - 1.0) * cos - root,
+                ],
+            ),
+            Shape::HighShelf => (
+                [
+                    amp * ((amp + 1.0) + (amp - 1.0) * cos + root),
+                    -2.0 * amp * ((amp - 1.0) + (amp + 1.0) * cos),
+                    amp * ((amp + 1.0) + (amp - 1.0) * cos - root),
+                ],
+                [
+                    (amp + 1.0) - (amp - 1.0) * cos + root,
+                    2.0 * ((amp - 1.0) - (amp + 1.0) * cos),
+                    (amp + 1.0) - (amp - 1.0) * cos - root,
+                ],
+            ),
+            Shape::LowPass => (
+                [(1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0],
+                [1.0 + alpha, -2.0 * cos, 1.0 - alpha],
+            ),
+            Shape::HighPass => (
+                [(1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0],
+                [1.0 + alpha, -2.0 * cos, 1.0 - alpha],
+            ),
+        };
+        Self {
+            b: b.map(|b| b / a[0]),
+            a: [a[1] / a[0], a[2] / a[0]],
+            z: [0.0; 2],
+        }
+    }
+
+    fn run(&mut self, x: f64) -> f64 {
+        let y = self.b[0] * x + self.z[0];
+        self.z[0] = self.b[1] * x - self.a[0] * y + self.z[1];
+        self.z[1] = self.b[2] * x - self.a[1] * y;
+        y
+    }
+}
+
+/// A tuning at work on one track.
+#[derive(Default)]
+struct Equalizer {
+    version: u64,
+    rate: u32,
+    gain: f64,
+    /// For each channel, its filters.
+    channels: Vec<Vec<Biquad>>,
+}
+
+impl Equalizer {
+    fn set_up(&mut self, tuning: &Tuning, rate: u32, channels: usize) {
+        let fresh: Vec<Biquad> = tuning.filters.iter().map(|f| Biquad::new(f, f64::from(rate))).collect();
+        let old = std::mem::take(&mut self.channels);
+        self.channels = vec![fresh; channels];
+        // Changed while it plays: each filter goes on from where it was, so there's no click.
+        for (new, old) in self.channels.iter_mut().zip(old) {
+            for (new, old) in new.iter_mut().zip(old) {
+                new.z = old.z;
+            }
+        }
+        self.gain = 10f64.powf(tuning.preamp_db / 20.0);
+        self.rate = rate;
+    }
+
+    fn run(&mut self, channel: usize, samples: &mut [f32]) {
+        let filters = &mut self.channels[channel];
+        for sample in samples {
+            let tuned = filters.iter_mut().fold(f64::from(*sample) * self.gain, |x, f| f.run(x));
+            *sample = tuned as f32;
+        }
+    }
+}
+
+/// A decoder whose sound comes out tuned.
+struct Tuned<D> {
+    inner: D,
+    equalizer: Equalizer,
+    out: AudioBuffer<f32>,
+}
+
+impl<D: Decoder> Decoder for Tuned<D> {
+    fn try_new(params: &CodecParameters, options: &DecoderOptions) -> DecodeResult<Self> {
+        Ok(Self {
+            inner: D::try_new(params, options)?,
+            equalizer: Equalizer::default(),
+            out: AudioBuffer::unused(),
+        })
+    }
+
+    fn supported_codecs() -> &'static [CodecDescriptor] {
+        D::supported_codecs()
+    }
+
+    fn reset(&mut self) {
+        self.inner.reset();
+        self.equalizer = Equalizer::default();
+    }
+
+    fn codec_params(&self) -> &CodecParameters {
+        self.inner.codec_params()
+    }
+
+    fn decode(&mut self, packet: &Packet) -> DecodeResult<AudioBufferRef<'_>> {
+        let decoded = self.inner.decode(packet)?;
+        let spec = *decoded.spec();
+        if self.out.capacity() < decoded.capacity() || *self.out.spec() != spec {
+            self.out = decoded.make_equivalent();
+        }
+        decoded.convert(&mut self.out);
+
+        let version = VERSION.load(Ordering::Acquire);
+        let channels = spec.channels.count();
+        let equalizer = &mut self.equalizer;
+        if equalizer.version != version || equalizer.rate != spec.rate || equalizer.channels.len() != channels {
+            equalizer.set_up(&current(), spec.rate, channels);
+            equalizer.version = version;
+        }
+        for channel in 0..channels {
+            equalizer.run(channel, self.out.chan_mut(channel));
+        }
+        Ok(self.out.as_audio_buffer_ref())
+    }
+
+    fn finalize(&mut self) -> FinalizeResult {
+        self.inner.finalize()
+    }
+
+    fn last_decoded(&self) -> AudioBufferRef<'_> {
+        self.out.as_audio_buffer_ref()
+    }
+}
+
+fn register<D: Decoder + 'static>(registry: &mut CodecRegistry) {
+    for codec in D::supported_codecs() {
+        registry.register(&CodecDescriptor {
+            codec: codec.codec,
+            short_name: codec.short_name,
+            long_name: codec.long_name,
+            inst_func: |params, options| Ok(Box::new(Tuned::<D>::try_new(params, options)?)),
+        });
+    }
+}
+
+/// The decoders for songbird: YouTube's two kinds of sound, tuned.
+pub fn codecs() -> &'static CodecRegistry {
+    static CODECS: LazyLock<CodecRegistry> = LazyLock::new(|| {
+        let mut registry = CodecRegistry::new();
+        register::<songbird::input::codecs::OpusDecoder>(&mut registry);
+        register::<symphonia::default::codecs::AacDecoder>(&mut registry);
+        registry
+    });
+    &CODECS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How much louder (dB) a tone comes out.
+    fn response(text: &str, hz: f64) -> f64 {
+        let rate = 48_000;
+        let mut equalizer = Equalizer::default();
+        equalizer.set_up(&parse(text).unwrap(), rate, 1);
+        let mut tone: Vec<f32> = (0..rate)
+            .map(|i| (0.1 * (TAU * hz * f64::from(i) / f64::from(rate)).sin()) as f32)
+            .collect();
+        let power = |s: &[f32]| s[24_000..].iter().map(|x| f64::from(*x).powi(2)).sum::<f64>();
+        let before = power(&tone);
+        equalizer.run(0, &mut tone);
+        10.0 * (power(&tone) / before).log10()
+    }
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 0.2
+    }
+
+    #[test]
+    fn the_shipped_tuning_is_readable() {
+        parse(SHIPPED).unwrap();
+    }
+
+    #[test]
+    fn a_peak_lifts_its_own_tones_only() {
+        let text = "Preamp: 0 dB\nFilter 1: ON PK Fc 1000 Hz Gain 6 dB Q 1.4";
+        assert!(near(response(text, 1000.0), 6.0));
+        assert!(near(response(text, 50.0), 0.0));
+        assert!(near(response(text, 15_000.0), 0.0));
+    }
+
+    #[test]
+    fn shelves_lift_one_end() {
+        let low = "Preamp: 0 dB\nFilter: ON LSC Fc 200 Hz Gain -5 dB Q 0.7";
+        assert!(near(response(low, 30.0), -5.0) && near(response(low, 5000.0), 0.0));
+        let high = "Preamp: 0 dB\nFilter: ON HSC Fc 3000 Hz Gain 4 dB";
+        assert!(near(response(high, 15_000.0), 4.0) && near(response(high, 100.0), 0.0));
+    }
+
+    #[test]
+    fn passes_cut_one_end() {
+        assert!(response("Filter: ON HPQ Fc 100 Hz Q 0.7", 20.0) < -20.0);
+        assert!(response("Filter: ON LPQ Fc 1000 Hz Q 0.7", 10_000.0) < -20.0);
+    }
+
+    #[test]
+    fn a_boost_turns_the_rest_down_unless_told_otherwise() {
+        let text = "Filter 1: ON PK Fc 1000 Hz Gain 6 dB Q 2\nFilter 2: ON PK Fc 100 Hz Gain -9 dB Q 2";
+        assert!(near(response(text, 1000.0), 0.0), "never louder than the original");
+        assert!(near(response(text, 15_000.0), -6.0));
+        assert!(near(response(&format!("Preamp: -2 dB\n{text}"), 15_000.0), -2.0));
+    }
+
+    #[test]
+    fn off_comments_and_bypass_change_nothing() {
+        assert!(
+            parse("# nothing\n\nFilter 1: OFF PK Fc 100 Hz Gain 3 dB Q 1")
+                .unwrap()
+                .is_flat()
+        );
+        assert!(
+            parse("Bypass: ON\nPreamp: -6 dB\nFilter: ON PK Fc 100 Hz Gain 3 dB")
+                .unwrap()
+                .is_flat()
+        );
+        assert!(!parse("Bypass: OFF\nPreamp: -6 dB").unwrap().is_flat());
+    }
+
+    #[test]
+    fn mistakes_name_their_line() {
+        for (text, line) in [
+            ("Preamp: loud", "line 1"),
+            ("\nFilter: ON PK Gain 3 dB", "line 2"),
+            ("Filter: ON XX Fc 100 Hz", "line 1"),
+            ("Filter: ON PK Fc 100 Hz Gain 300 dB", "line 1"),
+            ("Filter: PK Fc 100 Hz", "line 1"),
+            ("hello", "line 1"),
+            ("Volume: 3", "line 1"),
+        ] {
+            assert!(parse(text).unwrap_err().starts_with(line), "{text}");
+        }
+    }
+
+    #[test]
+    fn every_setting_stays_steady() {
+        // The far corners: a filter that blows up would be very loud.
+        for hz in [10, 20_000] {
+            for db in [-30, 30] {
+                for kind in ["PK", "LSC", "HSC", "LPQ", "HPQ"] {
+                    let text = format!("Preamp: 0 dB\nFilter: ON {kind} Fc {hz} Hz Gain {db} dB Q 0.05");
+                    let out = response(&text, 440.0);
+                    assert!(out.is_finite() && out < 40.0, "{text}: {out}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn both_of_youtubes_kinds_of_sound_are_tuned() {
+        use symphonia::core::codecs::{CODEC_TYPE_AAC, CODEC_TYPE_OPUS};
+        assert!(codecs().get_codec(CODEC_TYPE_OPUS).is_some());
+        assert!(codecs().get_codec(CODEC_TYPE_AAC).is_some());
+    }
+}
