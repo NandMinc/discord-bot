@@ -355,4 +355,5 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
   status: Spotify once it's connected to Discord, YouTube Music through a browser extension such as PreMiD (not tried).
   It needs the **Presence intent** switched on in the developer portal, or Discord refuses the connection. If they skip,
   the bot switches at once. If their song simply ended, the bot finishes its own copy first, since it runs some seconds
-  behind. A pause on their side doesn't pause the bot. It ends with `/play`, `/stop`, or when they leave the call.
+  behind. It pauses and resumes with them (after 2 s, since a status can drop out for a moment). They choose the songs,
+  so the player only has the ducking button then, and `/skip`, `/pause` and `/resume` say so. It ends with `/play`, `/stop`, or when they leave the call.

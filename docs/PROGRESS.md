@@ -46,6 +46,8 @@ Each PR updates its task's row and adds a log line.
 
 ## Log (newest first)
 
+- **Dec 19 (#51) [Nathan's Claude]:** `/listen` pauses and resumes with the person; only the ducking button shows then.
+
 - **Dec 19 (#51) [Nathan's Claude]:** Music removes its own old messages from the chat (migration 3).
 
 - **Dec 19 (#51) [Nathan's Claude]:** `/listen` follows what someone plays on Spotify. **The bot now needs the Presence

@@ -37,6 +37,10 @@ const MAX_FAILURES: u32 = 3;
 /// How long a song fetched early is good for: YouTube's addresses work for about 6 hours.
 const FRESH: Duration = Duration::from_secs(4 * 3600);
 
+/// How long the followed person's music must be gone before the bot pauses too: their status can drop out for a moment.
+const PAUSE_AFTER: Duration = Duration::from_secs(2);
+/// The answer to the other controls while following someone.
+pub const FOLLOWING: &str = "I'm following someone's music, so they choose the songs. `/play` or `/stop` ends that.";
 /// How many fetched songs to keep, so ⏮ starts at once.
 const KEPT: usize = 5;
 
@@ -97,6 +101,11 @@ impl Music {
 
     fn servers(&self) -> MutexGuard<'_, HashMap<GuildId, Server>> {
         self.servers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether it follows someone (`/listen`).
+    pub fn following(&self, guild: GuildId) -> bool {
+        self.servers().get(&guild).is_some_and(|s| s.follow.is_some())
     }
 
     /// What `/queue` answers.
@@ -241,6 +250,9 @@ pub async fn add(
     redraw(ctx, music, guild);
     let mut reply = added_text(&songs, added, name);
     if let Some(follow) = followed {
+        if follow.is_paused() {
+            set_paused(ctx, music, guild, Some(false));
+        }
         reply += &format!("\nI've stopped following {}.", super::plain(&follow.name));
     }
     reply
@@ -297,6 +309,26 @@ fn follow_on(ctx: &serenity::Context, music: &Arc<Music>, guild: GuildId, user: 
         };
         let song = match follow.change(heard, now) {
             Change::Nothing => return,
+            Change::Resume => {
+                drop(servers);
+                set_paused(ctx, music, guild, Some(false));
+                return;
+            }
+            Change::Pause(ticket) => {
+                let (ctx, music) = (ctx.clone(), music.clone());
+                tokio::spawn(async move {
+                    tokio::time::sleep(PAUSE_AFTER).await;
+                    let still = {
+                        let servers = music.servers();
+                        let follow = servers.get(&guild).and_then(|s| s.follow.as_ref());
+                        follow.is_some_and(|f| f.is_pause(ticket))
+                    };
+                    if still {
+                        set_paused(&ctx, &music, guild, Some(true));
+                    }
+                });
+                return;
+            }
             Change::After(song) => song,
             Change::Now(song) => {
                 server.queue.skip();
@@ -548,8 +580,9 @@ fn play(
                 };
                 let _ = track.add_event(Event::Track(event), handler);
             }
+            // They may have paused while it was being fetched.
+            server.paused = server.follow.as_ref().is_some_and(Follow::is_paused) && track.pause().is_ok();
             server.track = Some(track);
-            server.paused = false;
         }
         fetch_early(&music, guild);
         draw(&ctx, &music, guild, true).await;
@@ -609,18 +642,24 @@ fn buttons(panel: &Panel) -> Vec<CreateActionRow> {
             .disabled(!works)
     };
     let toggle = if panel.paused { "▶️" } else { "⏸️" };
-    vec![CreateActionRow::Buttons(vec![
-        button(Press::Back, "⏮️", panel.back),
-        button(Press::Toggle, toggle, panel.toggle),
-        button(Press::Next, "⏭️", panel.next),
-        CreateButton::new(Press::Duck.id())
-            .label(if panel.duck { "Ducking: on" } else { "Ducking: off" })
-            .style(if panel.duck {
-                ButtonStyle::Success
-            } else {
-                ButtonStyle::Secondary
-            }),
-    ])]
+    let duck = CreateButton::new(Press::Duck.id())
+        .label(if panel.duck { "Ducking: on" } else { "Ducking: off" })
+        .style(if panel.duck {
+            ButtonStyle::Success
+        } else {
+            ButtonStyle::Secondary
+        });
+    let row = if panel.following {
+        vec![duck]
+    } else {
+        vec![
+            button(Press::Back, "⏮️", panel.back),
+            button(Press::Toggle, toggle, panel.toggle),
+            button(Press::Next, "⏭️", panel.next),
+            duck,
+        ]
+    };
+    vec![CreateActionRow::Buttons(row)]
 }
 
 /// Brings the player message up to date, without waiting for it.
@@ -642,6 +681,7 @@ async fn draw(ctx: &serenity::Context, music: &Music, guild: GuildId, fresh: boo
         let mut panel = panel;
         if let Some(follow) = &server.follow {
             panel.text += &format!("\nFollowing {}", super::plain(&follow.name));
+            panel.following = true;
         }
         (panel, server.panel, server.text)
     };
@@ -687,7 +727,10 @@ async fn on_button(ctx: &serenity::Context, music: &Arc<Music>, pressed: &sereni
         return;
     };
     let refusal = if music.servers().contains_key(&guild) {
-        same_call(channel_of(ctx, guild, pressed.user.id), bots_channel(ctx, guild).await).err()
+        let allowed = same_call(channel_of(ctx, guild, pressed.user.id), bots_channel(ctx, guild).await);
+        // A press can arrive just as following starts, before the buttons are gone.
+        let theirs = press != Press::Duck && music.following(guild);
+        allowed.err().or(theirs.then_some(FOLLOWING))
     } else {
         Some("This player is over. Start again with `/play`.") // the bot restarted since
     };

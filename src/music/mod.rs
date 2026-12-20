@@ -297,6 +297,7 @@ impl Queue {
             next: self.now.is_some(),
             paused,
             duck,
+            following: false,
         }
     }
 
@@ -336,6 +337,8 @@ pub struct Panel {
     pub paused: bool,
     /// Ducking is on.
     pub duck: bool,
+    /// It follows someone (`/listen`). They choose the songs, so only the ducking button is there.
+    pub following: bool,
 }
 
 /// A button on the player message.

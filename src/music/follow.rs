@@ -4,7 +4,7 @@
 use poise::serenity_prelude as serenity;
 use serenity::{Activity, ActivityType, UserId};
 
-use super::{Song, Source};
+use super::{Song, Source, Ticket};
 
 /// A change this close to the song's end (in ms) means it ended by itself rather than being skipped.
 const AT_THE_END: u64 = 3000;
@@ -51,6 +51,10 @@ pub enum Change {
     Now(Song),
     /// Their song ended by itself. The bot runs some seconds behind, so it finishes its own copy first.
     After(Song),
+    /// The music is gone from their status: pause, if this pause is still on in a moment (`Follow::is_pause`).
+    Pause(Ticket),
+    /// The same song is back.
+    Resume,
 }
 
 /// Who the bot follows, and what they last played.
@@ -59,22 +63,49 @@ pub struct Follow {
     pub user: UserId,
     pub name: String,
     last: Option<Heard>,
+    /// Set while they're paused; a new one for each pause.
+    paused: Option<Ticket>,
 }
 
 impl Follow {
     pub fn new(user: UserId, name: String) -> Self {
-        Self { user, name, last: None }
+        Self {
+            user,
+            name,
+            last: None,
+            paused: None,
+        }
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused.is_some()
+    }
+
+    /// Whether this very pause is still on.
+    pub fn is_pause(&self, ticket: Ticket) -> bool {
+        self.paused == Some(ticket)
     }
 
     /// Takes in a status, at `now` in Unix milliseconds.
     pub fn change(&mut self, heard: Option<Heard>, now: u64) -> Change {
         let Some(heard) = heard else {
-            // Paused or closed. The end it had no longer means anything; the bot plays its copy to the end.
-            if let Some(last) = &mut self.last {
-                last.ends = None;
+            let Some(last) = &mut self.last else {
+                return Change::Nothing;
+            };
+            if self.paused.is_some() {
+                return Change::Nothing;
             }
-            return Change::Nothing;
+            if last.ends.is_some_and(|ends| now + AT_THE_END >= ends) {
+                // Gone right when the song ended: their music is over, not paused. The bot finishes its copy.
+                self.last = None;
+                return Change::Nothing;
+            }
+            last.ends = None; // the end it had means nothing once it's paused
+            let ticket = Ticket::issue();
+            self.paused = Some(ticket);
+            return Change::Pause(ticket);
         };
+        let was_paused = self.paused.take().is_some();
         let song = heard.song.clone();
         let Some(last) = self.last.replace(heard) else {
             return Change::Now(song);
@@ -83,7 +114,8 @@ impl Follow {
         // Lengths can differ by a second between updates, so only the names count.
         let same = last.song.title == song.title && last.song.artist == song.artist;
         match (same, ended) {
-            (true, false) => Change::Nothing, // moved within the song, or resumed
+            (true, false) if was_paused => Change::Resume,
+            (true, false) => Change::Nothing, // moved within the song
             (_, true) => Change::After(song), // the next one, or the same again
             (false, false) => Change::Now(song),
         }
@@ -166,15 +198,47 @@ mod tests {
     }
 
     #[test]
-    fn a_pause_isnt_an_ending() {
+    fn a_pause_pauses_once_and_the_same_song_resumes() {
         let mut follow = follow("a", 200_000);
-        assert_eq!(follow.change(None, 50_000), Change::Nothing);
-        assert_eq!(
-            follow.change(playing("a", 900_000), 750_000),
-            Change::Nothing,
-            "resumed much later"
-        );
-        follow.change(None, 760_000);
+        let Change::Pause(ticket) = follow.change(None, 50_000) else {
+            panic!("no pause")
+        };
+        assert!(follow.is_paused() && follow.is_pause(ticket));
+        assert_eq!(follow.change(None, 51_000), Change::Nothing, "already paused");
+        // Much later, past where the song would have ended.
+        assert_eq!(follow.change(playing("a", 900_000), 750_000), Change::Resume);
+        assert!(!follow.is_paused() && !follow.is_pause(ticket));
+        assert_eq!(follow.change(playing("a", 900_000), 751_000), Change::Nothing);
+    }
+
+    #[test]
+    fn another_song_after_a_pause_switches_at_once() {
+        let mut follow = follow("a", 200_000);
+        follow.change(None, 50_000);
         assert!(matches!(follow.change(playing("b", 990_000), 950_000), Change::Now(_)));
+        assert!(!follow.is_paused());
+    }
+
+    #[test]
+    fn music_that_is_over_isnt_paused() {
+        let mut follow = follow("a", 200_000);
+        assert_eq!(follow.change(None, 199_500), Change::Nothing);
+        assert!(!follow.is_paused());
+        assert_eq!(follow.change(None, 205_000), Change::Nothing, "still over");
+        assert!(
+            matches!(follow.change(playing("a", 600_000), 400_000), Change::Now(_)),
+            "played again"
+        );
+        let mut nothing_yet = Follow::new(UserId::new(1), "A".into());
+        assert_eq!(nothing_yet.change(None, 0), Change::Nothing);
+    }
+
+    #[test]
+    fn a_pause_counts_without_knowing_the_end() {
+        let mut follow = Follow::new(UserId::new(1), "A".into());
+        let mut song = playing("a", 0);
+        song.as_mut().unwrap().ends = None;
+        follow.change(song, 0);
+        assert!(matches!(follow.change(None, 50_000), Change::Pause(_)));
     }
 }
