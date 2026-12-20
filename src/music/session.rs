@@ -26,6 +26,8 @@ pub struct Session {
     pub text: u64,
     /// The song that was playing, then those waiting.
     pub songs: Vec<Song>,
+    /// How far the first one was, in seconds.
+    pub at: u64,
     pub paused: bool,
     pub duck: bool,
     pub sound: Preset,
@@ -42,7 +44,7 @@ impl Session {
     fn to_json(&self) -> String {
         let songs: Vec<Value> = self.songs.iter().map(song_to_json).collect();
         json!({
-            "voice": self.voice, "text": self.text, "songs": songs, "paused": self.paused, "duck": self.duck,
+            "voice": self.voice, "text": self.text, "songs": songs, "at": self.at, "paused": self.paused, "duck": self.duck,
             "follow": self.follow, "sound": self.sound.name(),
         })
         .to_string()
@@ -55,6 +57,7 @@ impl Session {
             voice: json["voice"].as_u64().filter(|id| *id != 0)?,
             text: json["text"].as_u64().filter(|id| *id != 0)?,
             songs: json["songs"].as_array()?.iter().filter_map(song_from_json).collect(),
+            at: json["at"].as_u64().unwrap_or(0),
             paused: json["paused"] == true,
             duck: json["duck"] == true,
             sound: json["sound"].as_str().and_then(Preset::from_name).unwrap_or_default(),
@@ -103,12 +106,6 @@ pub fn forget(conn: &mut Connection, guild: u64) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Notes that the bot is still running: a long song changes nothing for hours.
-pub fn touch(conn: &mut Connection, now: i64) -> rusqlite::Result<()> {
-    conn.execute("UPDATE music_sessions SET at = ?1", [now])?;
-    Ok(())
-}
-
 /// Takes out what was playing when the bot stopped, leaving out what's too old or unreadable. Taken, not read: if
 /// carrying on fails, the next start doesn't try it again.
 pub fn take(conn: &mut Connection, now: i64) -> rusqlite::Result<Vec<(u64, Session)>> {
@@ -146,6 +143,7 @@ mod tests {
                 song("now", Source::Video("dQw4w9WgXcQ".into())),
                 song("next", Source::Match),
             ],
+            at: 4321,
             paused: true,
             duck: true,
             sound: Preset::Phonk,
@@ -180,10 +178,12 @@ mod tests {
 
     #[test]
     fn a_long_song_doesnt_count_as_long_ago() {
+        // It's saved again every few seconds, with how far it is.
         let mut conn = db();
         save(&mut conn, 1, &session(), 1000).unwrap();
-        touch(&mut conn, 9000).unwrap();
-        assert_eq!(take(&mut conn, 9010).unwrap().len(), 1);
+        let later = Session { at: 5000, ..session() };
+        save(&mut conn, 1, &later, 9000).unwrap();
+        assert_eq!(take(&mut conn, 9010).unwrap(), [(1, later)]);
     }
 
     #[test]

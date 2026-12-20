@@ -48,6 +48,8 @@ Each PR updates its task's row and adds a log line.
 
 ## Log (newest first)
 
+- **Dec 19 (#51) [Nathan's Claude]:** After a restart, a song goes on where it was instead of starting over.
+
 - **Dec 19 (#51) [Nathan's Claude]:** `/eq` picks a sound. The normal one is tuned in `src/music/eq.txt`; a running test bot follows
   the file as you save it.
 

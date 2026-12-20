@@ -23,6 +23,7 @@ use super::duck::{self, Ducker};
 use super::eq::{self, Preset, Sound};
 use super::follow::{self, Change, Follow, Heard};
 use super::lookup::{Audio, Lookup};
+use super::position;
 use super::session::{self, Session};
 use super::wish::{self, Wish};
 use super::{Panel, Press, Queue, Song, Ticket, added_text, same_call};
@@ -53,8 +54,10 @@ struct Early {
     audio: JoinHandle<Result<Audio, String>>,
 }
 
-/// How often the saved music is marked as still going.
-const STILL_HERE: Duration = Duration::from_secs(60);
+/// How often it's saved how far the song is.
+const SAVE_EVERY: Duration = Duration::from_secs(10);
+/// Less than this into a song, it simply starts over.
+const WORTH_FINDING: Duration = Duration::from_secs(10);
 
 /// One server's music.
 struct Server {
@@ -63,6 +66,11 @@ struct Server {
     voice: ChannelId,
     /// The next song starts paused: it was paused when the bot restarted.
     start_paused: bool,
+    /// Where to start the song it was playing when the bot restarted.
+    resume: Option<(Song, Duration)>,
+    /// Where in the song the track began, and how far the song was when last asked.
+    began: Duration,
+    at: Duration,
     /// Where to say what's playing: the channel of the last `/play`.
     text: ChannelId,
     /// The song that's sounding. `None` while one is being fetched.
@@ -143,9 +151,9 @@ impl Music {
     }
 }
 
-/// The sound as songbird takes it: downloaded while it plays.
-pub fn input(client: reqwest::Client, audio: Audio) -> Input {
-    let headers: HeaderMap = audio
+/// What the download needs to say.
+pub fn headers(audio: &Audio) -> HeaderMap {
+    audio
         .headers
         .iter()
         .filter_map(|(k, v)| {
@@ -154,7 +162,12 @@ pub fn input(client: reqwest::Client, audio: Audio) -> Input {
                 HeaderValue::from_str(v).ok()?,
             ))
         })
-        .collect();
+        .collect()
+}
+
+/// The sound as songbird takes it: downloaded while it plays.
+pub fn input(client: reqwest::Client, audio: Audio) -> Input {
+    let headers = headers(&audio);
     HttpRequest {
         client,
         request: audio.url,
@@ -220,6 +233,9 @@ async fn join(
         queue: Queue::default(),
         voice: channel,
         start_paused: false,
+        resume: None,
+        began: Duration::ZERO,
+        at: Duration::ZERO,
         text,
         track: None,
         paused: false,
@@ -670,6 +686,25 @@ async fn audio(music: &Music, guild: GuildId, song: &Song) -> Result<Audio, Stri
     Ok(audio)
 }
 
+/// Opens a song's sound, where it was if it's the one that a restart interrupted. Returns where it starts.
+async fn source(music: &Music, guild: GuildId, song: &Song, audio: Audio) -> (Input, Duration) {
+    let resume = music.servers().get_mut(&guild).and_then(|s| s.resume.take());
+    if let Some((_, at)) = resume.filter(|(was, at)| was == song && *at >= WORTH_FINDING) {
+        match position::open(&music.stream, &audio.url, &headers(&audio), at).await {
+            Ok((input, began)) => {
+                println!(
+                    "music: going on at {} s (it was at {} s)",
+                    began.as_secs(),
+                    at.as_secs()
+                );
+                return (input, began);
+            }
+            Err(why) => eprintln!("music: starting over, couldn't find {} s: {why}", at.as_secs()),
+        }
+    }
+    (input(music.stream.clone(), audio), Duration::ZERO)
+}
+
 /// Fetches one song and starts it. Boxed, because a song's end starts the next one, which makes the type recursive.
 fn play(
     ctx: serenity::Context,
@@ -685,7 +720,8 @@ fn play(
         let Some(sound) = music.servers().get(&guild).map(|s| s.sound.clone()) else {
             return; // stopped in the meantime
         };
-        let tuned = match eq::tune(input(music.stream.clone(), audio), sound).await {
+        let (source, began) = source(&music, guild, &song, audio).await;
+        let tuned = match eq::tune(source, sound).await {
             Ok(tuned) => tuned,
             Err(e) => {
                 eprintln!("music: couldn't open {}: {e}", song.title);
@@ -727,6 +763,7 @@ fn play(
                 std::mem::take(&mut server.start_paused) || server.follow.as_ref().is_some_and(Follow::is_paused);
             server.paused = pause && track.pause().is_ok();
             server.track = Some(track);
+            (server.began, server.at) = (began, began);
         }
         fetch_early(&music, guild);
         draw(&ctx, &music, guild, true).await;
@@ -943,14 +980,35 @@ fn unix_now() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-/// Saves a server's music, for `carry_on` after a restart.
+/// Saves a server's music, for `carry_on` after a restart. Call it only while holding `drawing`.
 async fn save(music: &Music, guild: GuildId) {
+    // Asking the track takes a moment, and by then another song may be on.
+    let track = music.servers().get(&guild).and_then(|s| s.track.clone());
+    let info = match &track {
+        Some(track) => tokio::time::timeout(Duration::from_secs(1), track.get_info()).await,
+        None => return save_as_is(music, guild).await,
+    };
+    if let (Ok(Ok(info)), Some(track), Some(server)) = (info, track, music.servers().get_mut(&guild))
+        && server.track.as_ref().is_some_and(|now| now.uuid() == track.uuid())
+    {
+        server.at = server.began + info.position;
+    }
+    save_as_is(music, guild).await;
+}
+
+async fn save_as_is(music: &Music, guild: GuildId) {
     let session = match music.servers().get(&guild) {
         None => return,
         Some(server) => Session {
             voice: server.voice.get(),
             text: server.text.get(),
             songs: server.queue.songs(),
+            at: match (&server.track, &server.resume) {
+                (Some(_), _) => server.at.as_secs(),
+                // Interrupted again before it was found.
+                (None, Some((song, at))) if server.queue.now() == Some(song) => at.as_secs(),
+                _ => 0,
+            },
             paused: server.paused || server.start_paused,
             duck: server.duck.is_some(),
             sound: server.sound.get(),
@@ -962,6 +1020,15 @@ async fn save(music: &Music, guild: GuildId) {
         .call(move |c| session::save(c, guild.get(), &session, unix_now()));
     if let Err(e) = saved.await {
         eprintln!("music: couldn't save what's playing: {e}");
+    }
+}
+
+/// Saves how far everything is: every few seconds, and when the bot is asked to stop.
+pub async fn save_all(music: &Music) {
+    let guilds: Vec<GuildId> = music.servers().keys().copied().collect();
+    for guild in guilds {
+        let _one_at_a_time = music.drawing.lock().await;
+        save(music, guild).await;
     }
 }
 
@@ -989,6 +1056,11 @@ fn carry_on(ctx: &serenity::Context, music: &Arc<Music>) {
                 continue;
             }
             println!("music: carrying on with {} songs", session.songs.len());
+            let resume = session
+                .songs
+                .first()
+                .cloned()
+                .map(|song| (song, Duration::from_secs(session.at)));
             let done = match &session.follow {
                 Some((user, name)) => {
                     listen_to(&ctx, &music, place, UserId::new(*user), name).await;
@@ -1000,11 +1072,12 @@ fn carry_on(ctx: &serenity::Context, music: &Arc<Music>) {
                 eprintln!("music: couldn't carry on: {why}");
                 continue;
             }
-            if session.paused
-                && session.follow.is_none()
+            // In time: the song is still being looked up.
+            if session.follow.is_none()
                 && let Some(server) = music.servers().get_mut(&guild)
             {
-                server.start_paused = true;
+                server.start_paused = session.paused;
+                server.resume = resume;
             }
             set_sound(&ctx, &music, guild, session.sound);
             if session.duck {
@@ -1012,10 +1085,8 @@ fn carry_on(ctx: &serenity::Context, music: &Arc<Music>) {
             }
         }
         loop {
-            tokio::time::sleep(STILL_HERE).await;
-            if let Err(e) = music.db.call(|c| session::touch(c, unix_now())).await {
-                eprintln!("music: couldn't mark the music as still going: {e}");
-            }
+            tokio::time::sleep(SAVE_EVERY).await;
+            save_all(&music).await;
         }
     });
 }

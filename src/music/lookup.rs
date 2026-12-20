@@ -445,6 +445,46 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "talks to YouTube"]
+    async fn real_songs_start_in_the_middle() {
+        let program = std::env::var("YTDLP").unwrap_or_else(|_| "yt-dlp".into());
+        let lookup = Lookup::new(program.split_whitespace().map(str::to_owned).collect());
+        // A song, and a lecture of 1:27:41.
+        for (id, at) in [("dQw4w9WgXcQ", 100), ("0VH1Lim8gL8", 1800), ("0VH1Lim8gL8", 5200)] {
+            let song = lookup.video(id).await.unwrap();
+            let audio = lookup.audio(&song).await.unwrap();
+            let began = std::time::Instant::now();
+            let headers = crate::music::player::headers(&audio);
+            let wanted = Duration::from_secs(at);
+            let client = reqwest::Client::new();
+            let open = crate::music::position::open(&client, &audio.url, &headers, wanted);
+            let (input, starts) = open.await.unwrap();
+            let sound = crate::music::eq::Sound::new(crate::music::eq::Preset::Tuned);
+            let mut input = crate::music::eq::tune(input, sound).await.unwrap();
+            // The first packets: their own times say where this really is, and they must decode.
+            let first = tokio::task::spawn_blocking(move || {
+                let parsed = input.parsed_mut().unwrap();
+                let mut times = Vec::new();
+                for _ in 0..50 {
+                    let packet = parsed.format.next_packet().unwrap();
+                    assert!(parsed.decoder.decode(&packet).unwrap().frames() > 0);
+                    times.push(packet.ts() / 1000);
+                }
+                times
+            });
+            let times = first.await.unwrap();
+            println!(
+                "{at} s: starts at {starts:?}, packets {}..{} s, {:?}",
+                times[0],
+                times[49],
+                began.elapsed()
+            );
+            assert!(starts <= wanted && wanted - starts < Duration::from_secs(20));
+            assert!(times[0].abs_diff(starts.as_secs()) <= 1, "{times:?}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "talks to YouTube"]
     async fn real_titles_find_songs() {
         let program = std::env::var("YTDLP").unwrap_or_else(|_| "yt-dlp".into());
         let lookup = Lookup::new(program.split_whitespace().map(str::to_owned).collect());
