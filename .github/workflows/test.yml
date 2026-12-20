@@ -79,7 +79,7 @@ jobs:
           set -e
           cat fake.log
           test "$code" = 1 # three dot-separated parts, so it passes the format check: Discord refuses it, and the bot exits
-          grep -q "Sent invalid authentication" fake.log # it got as far as Discord: settings, database, health check
+          grep -q "401: Unauthorized" fake.log # it got as far as Discord: settings, database, health check (voice asks Discord who the bot is before connecting)
           ! grep -q "not-a-real-token" fake.log
       # Music needs yt-dlp, and yt-dlp needs its scripts and Deno. CI doesn't ask YouTube for anything (it often
       # blocks these addresses): this checks that the parts are there and run locked down, as the server's user.
