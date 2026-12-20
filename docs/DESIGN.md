@@ -332,6 +332,9 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
 - **The player message** names the song and the next one, with ⏮ ⏯ ⏭ buttons for anyone in the call. Each new song
   posts it again at the bottom of the chat and removes the old one; it goes away when the bot leaves. ⏮ goes back one
   song (the first starts over), through the last 50. The last 5 songs stay fetched, so going back is instant.
+- **The chat stays tidy:** a new reply removes the one before; a new song's player removes the old player and the
+  replies. "Couldn't play" stays until the next reply. Leaving the call or restarting removes them all, so their IDs are
+  in the database (`music_messages`). Only the bot's own music messages are ever deleted.
 - **Ducking** (off by default): the music drops to 20% while someone talks, once the sound
   has gone on for half a second (so a click or a flickering microphone does nothing). Switched with a button on the player or
   `/play`'s `duck` option, until the bot leaves. **The bot can't hear what's said:** it only notices that sound is

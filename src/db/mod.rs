@@ -18,6 +18,8 @@ const MIGRATIONS: &[&str] = &[
     "SELECT 1;",
     // 2: roles (#8).
     crate::roles::MIGRATION,
+    // 3: music's messages (#51).
+    crate::music::chat::MIGRATION,
 ];
 
 /// A handle to the database, cheap to clone.

@@ -4,6 +4,7 @@
 //! Spotify doesn't let anyone stream its audio, so a Spotify link only says which songs to play: the sound always
 //! comes from YouTube.
 
+pub mod chat;
 pub mod duck;
 pub mod follow;
 pub mod lookup;

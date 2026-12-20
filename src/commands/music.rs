@@ -3,6 +3,7 @@
 use poise::CreateReply;
 use poise::serenity_prelude as serenity;
 
+use crate::music::chat::Kind;
 use crate::music::{self, player};
 use crate::{Context, Error};
 
@@ -20,7 +21,13 @@ async fn reply(ctx: Context<'_>, text: &str, private: bool) -> Result<(), Error>
         .content(crate::mentions::fit_discord(text))
         .ephemeral(private)
         .allowed_mentions(serenity::CreateAllowedMentions::new());
-    ctx.send(reply).await?;
+    let sent = ctx.send(reply).await?;
+    if !private && let Some(guild) = ctx.guild_id() {
+        // Its ID, so the next one can replace it.
+        let message = sent.message().await?;
+        let (discord, music) = (ctx.serenity_context(), &ctx.data().music);
+        player::posted(discord, music, guild, Kind::Reply, message.channel_id, message.id).await;
+    }
     Ok(())
 }
 
