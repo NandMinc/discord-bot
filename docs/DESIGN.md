@@ -337,7 +337,8 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
   replies. "Couldn't play" stays until the next reply. Leaving the call or restarting removes them all, so their IDs are
   in the database (`music_messages`). Only the bot's own music messages are ever deleted.
 - **The tuning** (`src/music/eq.txt`): one equalizer for everyone, set by Matt's ear, built into the bot; no command
-  for it. It's in Equalizer APO's format. A test bot follows the file as it's saved, so it's tuned while music plays. It
+  for it. It's in Equalizer APO's format. A test bot follows the file as it's saved, so it's tuned while music plays, and
+  its player has an EQ button to compare with the original at about the same loudness. It
   works inside the decoders (`eq.rs`), so with a tuning the sound is decoded and encoded again instead of passed on.
 - **In plain words:** "@bot play some songs by Polyphia" or "add RIP to the q". The AI that answers mentions names the
   songs on hidden `PLAY:` lines in the same answer (`src/music/wish.rs`), so it costs no extra request and works with any

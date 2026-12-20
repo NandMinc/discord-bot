@@ -726,14 +726,17 @@ fn buttons(panel: &Panel) -> Vec<CreateActionRow> {
             .disabled(!works)
     };
     let toggle = if panel.paused { "▶️" } else { "⏸️" };
-    let duck = CreateButton::new(Press::Duck.id())
-        .label(if panel.duck { "Ducking: on" } else { "Ducking: off" })
-        .style(if panel.duck {
-            ButtonStyle::Success
-        } else {
-            ButtonStyle::Secondary
-        });
-    let row = if panel.following {
+    let switch = |press: Press, name: &str, on: bool| {
+        CreateButton::new(press.id())
+            .label(format!("{name}: {}", if on { "on" } else { "off" }))
+            .style(if on {
+                ButtonStyle::Success
+            } else {
+                ButtonStyle::Secondary
+            })
+    };
+    let duck = switch(Press::Duck, "Ducking", panel.duck);
+    let mut row = if panel.following {
         vec![duck]
     } else {
         vec![
@@ -743,6 +746,8 @@ fn buttons(panel: &Panel) -> Vec<CreateActionRow> {
             duck,
         ]
     };
+    // Only on a test bot: five buttons is the most a row holds.
+    row.extend(eq::button().map(|on| switch(Press::Eq, "EQ", on)));
     vec![CreateActionRow::Buttons(row)]
 }
 
@@ -815,7 +820,7 @@ async fn on_button(ctx: &serenity::Context, music: &Arc<Music>, pressed: &sereni
     let refusal = if music.servers().contains_key(&guild) {
         let allowed = same_call(channel_of(ctx, guild, pressed.user.id), bots_channel(ctx, guild).await);
         // A press can arrive just as following starts, before the buttons are gone.
-        let theirs = press != Press::Duck && music.following(guild);
+        let theirs = !matches!(press, Press::Duck | Press::Eq) && music.following(guild);
         allowed.err().or(theirs.then_some(FOLLOWING))
     } else {
         Some("This player is over. Start again with `/play`.") // the bot restarted since
@@ -841,6 +846,10 @@ async fn on_button(ctx: &serenity::Context, music: &Arc<Music>, pressed: &sereni
             skip(ctx, music, guild);
         }
         Press::Duck => set_duck(ctx, music, guild, None).await,
+        Press::Eq => {
+            eq::switch();
+            redraw(ctx, music, guild);
+        }
     }
 }
 

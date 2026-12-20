@@ -5,7 +5,7 @@
 //! within a second, so it can be tuned while music plays.
 
 use std::f64::consts::{FRAC_1_SQRT_2, TAU};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, PoisonError, RwLock};
 use std::time::Duration;
 
@@ -46,6 +46,23 @@ pub struct Tuning {
 impl Tuning {
     pub fn is_flat(&self) -> bool {
         self.preamp_db == 0.0 && self.filters.is_empty()
+    }
+
+    /// The untuned sound, about as loud as the tuned one: whatever is louder seems better, so comparing needs that.
+    /// Music has roughly as much power in each octave, so this averages the power over the octaves that count most.
+    fn original(&self) -> Self {
+        const STEPS: u32 = 60;
+        const RATE: f64 = 48_000.0;
+        let filters: Vec<Biquad> = self.filters.iter().map(|f| Biquad::new(f, RATE)).collect();
+        let power = |step: u32| {
+            let hz = 100.0 * 100f64.powf(f64::from(step) / f64::from(STEPS)); // 100 Hz to 10 kHz
+            filters.iter().map(|f| f.power(hz, RATE)).product::<f64>()
+        };
+        let average = (0..=STEPS).map(power).sum::<f64>() / f64::from(STEPS + 1);
+        Self {
+            preamp_db: self.preamp_db + 10.0 * average.log10(),
+            filters: Vec::new(),
+        }
     }
 }
 
@@ -130,8 +147,28 @@ static TUNING: LazyLock<RwLock<Tuning>> = LazyLock::new(|| RwLock::new(parse(SHI
 /// Goes up with every change, so decoders notice without taking the lock for each packet.
 static VERSION: AtomicU64 = AtomicU64::new(1);
 
+/// A test bot, following a file: its player gets a button to compare with the original.
+static TESTING: AtomicBool = AtomicBool::new(false);
+static OFF: AtomicBool = AtomicBool::new(false);
+
+/// For the player's button: whether the tuning is on. `None` outside a test bot: no button.
+pub fn button() -> Option<bool> {
+    TESTING.load(Ordering::Relaxed).then(|| !OFF.load(Ordering::Relaxed))
+}
+
+/// Switches the tuning off or on again, for everyone on this test bot.
+pub fn switch() {
+    OFF.fetch_xor(true, Ordering::Relaxed);
+    VERSION.fetch_add(1, Ordering::Release);
+}
+
 fn current() -> Tuning {
-    TUNING.read().unwrap_or_else(PoisonError::into_inner).clone()
+    let tuning = TUNING.read().unwrap_or_else(PoisonError::into_inner).clone();
+    if OFF.load(Ordering::Relaxed) {
+        tuning.original()
+    } else {
+        tuning
+    }
 }
 
 fn set(tuning: Tuning) {
@@ -157,6 +194,7 @@ pub fn volume() -> f32 {
 
 /// Follows a tuning file on disk, for a test bot. A mistake in it is printed, and the last good tuning stays.
 pub async fn follow(path: String) {
+    TESTING.store(true, Ordering::Relaxed);
     println!("EQ: following {path}");
     let mut last = None;
     loop {
@@ -239,6 +277,17 @@ impl Biquad {
             a: [a[1] / a[0], a[2] / a[0]],
             z: [0.0; 2],
         }
+    }
+
+    /// How much it changes the power of a tone.
+    fn power(&self, hz: f64, rate: f64) -> f64 {
+        let w = TAU * hz / rate;
+        let size = |c0: f64, c1: f64, c2: f64| {
+            let re = c0 + c1 * w.cos() + c2 * (2.0 * w).cos();
+            let im = c1 * w.sin() + c2 * (2.0 * w).sin();
+            re * re + im * im
+        };
+        size(self.b[0], self.b[1], self.b[2]) / size(1.0, self.a[0], self.a[1])
     }
 
     fn run(&mut self, x: f64) -> f64 {
@@ -434,6 +483,21 @@ mod tests {
                 .is_flat()
         );
         assert!(!parse("Bypass: OFF\nPreamp: -6 dB").unwrap().is_flat());
+    }
+
+    #[test]
+    fn switched_off_is_the_original_about_as_loud() {
+        let same = |text: &str, db: f64| {
+            let original = parse(text).unwrap().original();
+            assert!(original.filters.is_empty());
+            assert!((original.preamp_db - db).abs() < 0.3, "{text}: {}", original.preamp_db);
+        };
+        same("", 0.0);
+        same("Preamp: -4 dB", -4.0);
+        // Everything from 20 Hz up raised by 3 dB is simply 3 dB louder.
+        same("Preamp: -4 dB\nFilter: ON HSC Fc 10 Hz Gain 3 dB", -1.0);
+        // One narrow bump hardly counts.
+        same("Preamp: -6 dB\nFilter: ON PK Fc 1000 Hz Gain 6 dB Q 20", -5.9);
     }
 
     #[test]

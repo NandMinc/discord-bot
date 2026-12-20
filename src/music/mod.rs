@@ -356,6 +356,7 @@ pub enum Press {
     Toggle,
     Next,
     Duck,
+    Eq,
 }
 
 impl Press {
@@ -365,12 +366,13 @@ impl Press {
             Self::Toggle => "music:toggle",
             Self::Next => "music:next",
             Self::Duck => "music:duck",
+            Self::Eq => "music:eq",
         }
     }
 
     /// Which button an ID means. `None`: some other feature's.
     pub fn from_id(id: &str) -> Option<Self> {
-        [Self::Back, Self::Toggle, Self::Next, Self::Duck]
+        [Self::Back, Self::Toggle, Self::Next, Self::Duck, Self::Eq]
             .into_iter()
             .find(|press| press.id() == id)
     }
@@ -621,7 +623,7 @@ mod tests {
 
     #[test]
     fn buttons_are_told_apart() {
-        for press in [Press::Back, Press::Toggle, Press::Next, Press::Duck] {
+        for press in [Press::Back, Press::Toggle, Press::Next, Press::Duck, Press::Eq] {
             assert_eq!(Press::from_id(press.id()), Some(press));
         }
         assert_eq!(Press::from_id("x:translate:1"), None);
