@@ -92,10 +92,6 @@ jobs:
           grep -q "yt_dlp_ejs-" ytdlp.log
           # yt-dlp counts anything Deno writes to stderr as a failure, so there must be nothing.
           test "$(echo 'console.log(6 * 7)' | $run --entrypoint deno discord-bot:test run --ext=js --no-prompt --no-remote --no-npm --cached-only - 2>&1)" = 42
-      - name: "TEMPORARY: one real lookup"
-        continue-on-error: true
-        run: |
-          docker run --name real --read-only --cap-drop ALL --security-opt no-new-privileges --user 568:568 --memory 512m --memory-swap 512m --tmpfs /tmp:size=64m,mode=1777 --entrypoint python3 discord-bot:test -m yt_dlp -v --print "%(title)s %(acodec)s" -f "bestaudio[acodec=opus]" -- https://www.youtube.com/watch?v=dQw4w9WgXcQ; docker inspect real --format "{{.State.ExitCode}} oom={{.State.OOMKilled}}"
       - name: Push under the commit
         if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v6

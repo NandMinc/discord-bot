@@ -35,6 +35,8 @@ COPY --from=ytdlp /opt/yt-dlp /opt/yt-dlp
 COPY --from=denoland/deno:bin-2.9.9 /deno /usr/local/bin/deno
 ENV YTDLP="python3 -m yt_dlp" PYTHONPATH=/opt/yt-dlp PYTHONDONTWRITEBYTECODE=1
 # Their caches: the host mounts a small in-memory /tmp. Nothing there matters after a restart.
+# WORKDIR: yt-dlp looks for plugins where it starts, and the base image starts in a folder only nonroot may open.
+WORKDIR /
 ENV HOME=/tmp DENO_DIR=/tmp/deno DENO_NO_UPDATE_CHECK=1
 
 # The health check for the deploy script (src/health.rs). The host publishes it on 127.0.0.1 only.
