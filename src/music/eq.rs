@@ -1,23 +1,90 @@
-//! The sound's tuning (#51): an equalizer set by ear, the same for everyone, written in `eq.txt` in Equalizer APO's
-//! format. It sits inside the decoders: songbird gets sound that's already tuned.
+//! How the music sounds (#51). `/eq` picks one of the presets for a server: `tuned`, the normal one, set by Matt's ear
+//! (`eq.txt`); `none`, the original; and `phonk` (`phonk.txt`), which the command doesn't suggest. The files are in
+//! Equalizer APO's format. The equalizer wraps each song's decoder, so songbird gets sound that's already tuned.
 //!
-//! The file is built into the bot. A test bot (`tools/dev.mjs`) reads it from disk instead and follows every change
-//! within a second, so it can be tuned while music plays.
+//! The files are built into the bot. A test bot (`tools/dev.mjs`) reads `eq.txt` from disk instead and follows every
+//! change within a second, so it can be tuned while music plays.
 
 use std::f64::consts::{FRAC_1_SQRT_2, TAU};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{LazyLock, PoisonError, RwLock};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 use std::time::Duration;
 
+use songbird::input::Input;
 use symphonia::core::audio::{AsAudioBufferRef, AudioBuffer, AudioBufferRef, Signal};
-use symphonia::core::codecs::{
-    CodecDescriptor, CodecParameters, CodecRegistry, Decoder, DecoderOptions, FinalizeResult,
-};
-use symphonia::core::errors::Result as DecodeResult;
+use symphonia::core::codecs::{CodecDescriptor, CodecParameters, Decoder, DecoderOptions, FinalizeResult};
+use symphonia::core::errors::{Result as DecodeResult, unsupported_error};
 use symphonia::core::formats::Packet;
 
-/// The tuning the bot ships with.
+/// The tunings the bot ships with.
 const SHIPPED: &str = include_str!("eq.txt");
+const PHONK: &str = include_str!("phonk.txt");
+
+/// A track's full volume, a hair under 1: at exactly 1 songbird sends the original sound on without decoding it, so it
+/// would skip the equalizer, and the level that comes with it.
+pub const FULL: f32 = 0.999;
+
+/// What `/eq` can pick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum Preset {
+    /// The original, about as loud as `Tuned`.
+    None,
+    #[default]
+    Tuned,
+    Phonk,
+}
+
+impl Preset {
+    const ALL: [Self; 3] = [Self::None, Self::Tuned, Self::Phonk];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Tuned => "tuned",
+            Self::Phonk => "phonk",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        let name = name.trim();
+        Self::ALL.into_iter().find(|p| p.name().eq_ignore_ascii_case(name))
+    }
+
+    /// What the command suggests. Not phonk: it works for those who know (Nathan wants it hidden).
+    pub fn suggested() -> [&'static str; 2] {
+        [Self::None.name(), Self::Tuned.name()]
+    }
+
+    fn tuning(self) -> Tuning {
+        static PHONK_TUNING: LazyLock<Tuning> = LazyLock::new(|| parse(PHONK).unwrap_or_default());
+        let tuned = || TUNING.read().unwrap_or_else(PoisonError::into_inner).clone();
+        match self {
+            Self::None => tuned().original(),
+            Self::Tuned => tuned(),
+            Self::Phonk => PHONK_TUNING.clone(),
+        }
+    }
+}
+
+/// One server's preset, shared with the decoder of the song that's playing, so a change is heard at once.
+#[derive(Debug, Clone)]
+pub struct Sound(Arc<AtomicU8>);
+
+impl Sound {
+    pub fn new(preset: Preset) -> Self {
+        Self(Arc::new(AtomicU8::new(preset as u8)))
+    }
+
+    pub fn get(&self) -> Preset {
+        let now = self.0.load(Ordering::Relaxed);
+        Preset::ALL.into_iter().find(|p| *p as u8 == now).unwrap_or_default()
+    }
+
+    pub fn set(&self, preset: Preset) {
+        self.0.store(preset as u8, Ordering::Relaxed);
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Shape {
@@ -44,7 +111,8 @@ pub struct Tuning {
 }
 
 impl Tuning {
-    pub fn is_flat(&self) -> bool {
+    #[cfg(test)]
+    fn is_flat(&self) -> bool {
         self.preamp_db == 0.0 && self.filters.is_empty()
     }
 
@@ -147,54 +215,13 @@ static TUNING: LazyLock<RwLock<Tuning>> = LazyLock::new(|| RwLock::new(parse(SHI
 /// Goes up with every change, so decoders notice without taking the lock for each packet.
 static VERSION: AtomicU64 = AtomicU64::new(1);
 
-/// A test bot, following a file: its player gets a button to compare with the original.
-static TESTING: AtomicBool = AtomicBool::new(false);
-static OFF: AtomicBool = AtomicBool::new(false);
-
-/// For the player's button: whether the tuning is on. `None` outside a test bot: no button.
-pub fn button() -> Option<bool> {
-    TESTING.load(Ordering::Relaxed).then(|| !OFF.load(Ordering::Relaxed))
-}
-
-/// Switches the tuning off or on again, for everyone on this test bot.
-pub fn switch() {
-    OFF.fetch_xor(true, Ordering::Relaxed);
-    VERSION.fetch_add(1, Ordering::Release);
-}
-
-fn current() -> Tuning {
-    let tuning = TUNING.read().unwrap_or_else(PoisonError::into_inner).clone();
-    if OFF.load(Ordering::Relaxed) {
-        tuning.original()
-    } else {
-        tuning
-    }
-}
-
 fn set(tuning: Tuning) {
     *TUNING.write().unwrap_or_else(PoisonError::into_inner) = tuning;
     VERSION.fetch_add(1, Ordering::Release);
 }
 
-/// What to multiply a track's volume by. At exactly full volume songbird sends the original sound on without decoding
-/// it, so it would skip the tuning: this keeps it a hair below, unless there's nothing to tune.
-pub fn volume() -> f32 {
-    static FOLLOWING: AtomicU64 = AtomicU64::new(0);
-    // Once it has changed (a test bot), any track may get a tuning while it plays.
-    let changed = VERSION.load(Ordering::Acquire) > 1;
-    if changed {
-        FOLLOWING.store(1, Ordering::Relaxed);
-    }
-    if FOLLOWING.load(Ordering::Relaxed) == 0 && current().is_flat() {
-        1.0
-    } else {
-        0.999
-    }
-}
-
 /// Follows a tuning file on disk, for a test bot. A mistake in it is printed, and the last good tuning stays.
 pub async fn follow(path: String) {
-    TESTING.store(true, Ordering::Relaxed);
     println!("EQ: following {path}");
     let mut last = None;
     loop {
@@ -301,7 +328,8 @@ impl Biquad {
 /// A tuning at work on one track.
 #[derive(Default)]
 struct Equalizer {
-    version: u64,
+    /// The preset and version it was set up for.
+    made_for: Option<(Preset, u64)>,
     rate: u32,
     gain: f64,
     /// For each channel, its filters.
@@ -333,23 +361,32 @@ impl Equalizer {
 }
 
 /// A decoder whose sound comes out tuned.
-struct Tuned<D> {
-    inner: D,
+struct Tuned {
+    inner: Box<dyn Decoder>,
+    sound: Sound,
     equalizer: Equalizer,
     out: AudioBuffer<f32>,
 }
 
-impl<D: Decoder> Decoder for Tuned<D> {
-    fn try_new(params: &CodecParameters, options: &DecoderOptions) -> DecodeResult<Self> {
-        Ok(Self {
-            inner: D::try_new(params, options)?,
+impl Tuned {
+    fn new(inner: Box<dyn Decoder>, sound: Sound) -> Self {
+        Self {
+            inner,
+            sound,
             equalizer: Equalizer::default(),
             out: AudioBuffer::unused(),
-        })
+        }
+    }
+}
+
+impl Decoder for Tuned {
+    /// Only ever made around another decoder.
+    fn try_new(_: &CodecParameters, _: &DecoderOptions) -> DecodeResult<Self> {
+        unsupported_error("the equalizer needs a decoder")
     }
 
     fn supported_codecs() -> &'static [CodecDescriptor] {
-        D::supported_codecs()
+        &[]
     }
 
     fn reset(&mut self) {
@@ -369,12 +406,12 @@ impl<D: Decoder> Decoder for Tuned<D> {
         }
         decoded.convert(&mut self.out);
 
-        let version = VERSION.load(Ordering::Acquire);
         let channels = spec.channels.count();
+        let wanted = Some((self.sound.get(), VERSION.load(Ordering::Acquire)));
         let equalizer = &mut self.equalizer;
-        if equalizer.version != version || equalizer.rate != spec.rate || equalizer.channels.len() != channels {
-            equalizer.set_up(&current(), spec.rate, channels);
-            equalizer.version = version;
+        if equalizer.made_for != wanted || equalizer.rate != spec.rate || equalizer.channels.len() != channels {
+            equalizer.set_up(&self.sound.get().tuning(), spec.rate, channels);
+            equalizer.made_for = wanted;
         }
         for channel in 0..channels {
             equalizer.run(channel, self.out.chan_mut(channel));
@@ -391,26 +428,21 @@ impl<D: Decoder> Decoder for Tuned<D> {
     }
 }
 
-fn register<D: Decoder + 'static>(registry: &mut CodecRegistry) {
-    for codec in D::supported_codecs() {
-        registry.register(&CodecDescriptor {
-            codec: codec.codec,
-            short_name: codec.short_name,
-            long_name: codec.long_name,
-            inst_func: |params, options| Ok(Box::new(Tuned::<D>::try_new(params, options)?)),
-        });
-    }
-}
-
-/// The decoders for songbird: YouTube's two kinds of sound, tuned.
-pub fn codecs() -> &'static CodecRegistry {
-    static CODECS: LazyLock<CodecRegistry> = LazyLock::new(|| {
-        let mut registry = CodecRegistry::new();
-        register::<songbird::input::codecs::OpusDecoder>(&mut registry);
-        register::<symphonia::default::codecs::AacDecoder>(&mut registry);
-        registry
-    });
-    &CODECS
+/// Opens a song and puts the equalizer on it.
+pub async fn tune(input: Input, sound: Sound) -> Result<Input, String> {
+    let codecs = songbird::input::codecs::get_codec_registry();
+    let mut input = input
+        .make_playable_async(codecs, songbird::input::codecs::get_probe())
+        .await
+        .map_err(|e| e.to_string())?;
+    let parsed = input.parsed_mut().ok_or("it isn't playable")?;
+    // A fresh decoder of the same kind goes inside; the one that's there hasn't decoded anything yet.
+    let params = parsed.decoder.codec_params().clone();
+    let inner = codecs
+        .make(&params, &DecoderOptions::default())
+        .map_err(|e| e.to_string())?;
+    parsed.decoder = Box::new(Tuned::new(inner, sound));
+    Ok(input)
 }
 
 #[cfg(test)]
@@ -436,8 +468,9 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_tuning_is_readable() {
-        parse(SHIPPED).unwrap();
+    fn the_shipped_tunings_are_readable() {
+        assert!(!parse(SHIPPED).unwrap().is_flat());
+        assert!(!parse(PHONK).unwrap().is_flat());
     }
 
     #[test]
@@ -529,10 +562,84 @@ mod tests {
         }
     }
 
+    /// Stands in for YouTube's sound: a 50 Hz tone.
+    struct Tone(CodecParameters, AudioBuffer<f32>, u64);
+
+    impl Tone {
+        fn boxed() -> Box<dyn Decoder> {
+            use symphonia::core::audio::{Channels, SignalSpec};
+            let spec = SignalSpec::new(48_000, Channels::FRONT_LEFT | Channels::FRONT_RIGHT);
+            Box::new(Self(CodecParameters::default(), AudioBuffer::new(960, spec), 0))
+        }
+    }
+
+    impl Decoder for Tone {
+        fn try_new(_: &CodecParameters, _: &DecoderOptions) -> DecodeResult<Self> {
+            unsupported_error("made by hand")
+        }
+        fn supported_codecs() -> &'static [CodecDescriptor] {
+            &[]
+        }
+        fn reset(&mut self) {}
+        fn codec_params(&self) -> &CodecParameters {
+            &self.0
+        }
+        fn decode(&mut self, _: &Packet) -> DecodeResult<AudioBufferRef<'_>> {
+            let start = self.2;
+            self.2 += 960;
+            self.1.clear();
+            self.1.render_reserved(Some(960));
+            for channel in 0..2 {
+                for (i, sample) in self.1.chan_mut(channel).iter_mut().enumerate() {
+                    *sample = (TAU * 50.0 * (start + i as u64) as f64 / 48_000.0).sin() as f32;
+                }
+            }
+            Ok(self.1.as_audio_buffer_ref())
+        }
+        fn finalize(&mut self) -> FinalizeResult {
+            FinalizeResult::default()
+        }
+        fn last_decoded(&self) -> AudioBufferRef<'_> {
+            self.1.as_audio_buffer_ref()
+        }
+    }
+
+    /// The loudness (dB) of the tone after a second.
+    fn bass(decoder: &mut Tuned) -> f64 {
+        let packet = Packet::new_from_slice(0, 0, 960, &[]);
+        for _ in 0..50 {
+            decoder.decode(&packet).unwrap();
+        }
+        let AudioBufferRef::F32(out) = decoder.last_decoded() else {
+            panic!("not f32")
+        };
+        assert_eq!(out.frames(), 960);
+        10.0 * (out.chan(1).iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() / 960.0).log10()
+    }
+
     #[test]
-    fn both_of_youtubes_kinds_of_sound_are_tuned() {
-        use symphonia::core::codecs::{CODEC_TYPE_AAC, CODEC_TYPE_OPUS};
-        assert!(codecs().get_codec(CODEC_TYPE_OPUS).is_some());
-        assert!(codecs().get_codec(CODEC_TYPE_AAC).is_some());
+    fn a_preset_is_heard_at_once_and_only_in_its_server() {
+        let (here, there) = (Sound::new(Preset::None), Sound::new(Preset::None));
+        let mut playing = Tuned::new(Tone::boxed(), here.clone());
+        let mut elsewhere = Tuned::new(Tone::boxed(), there);
+        let (none, other) = (bass(&mut playing), bass(&mut elsewhere));
+        here.set(Preset::Tuned);
+        let tuned = bass(&mut playing);
+        here.set(Preset::Phonk);
+        let phonk = bass(&mut playing);
+        assert!(tuned > none + 1.0 && phonk > tuned + 8.0, "{none} {tuned} {phonk}");
+        assert!((bass(&mut elsewhere) - other).abs() < 0.1);
+    }
+
+    #[test]
+    fn presets_go_by_name_and_phonk_stays_hidden() {
+        for preset in Preset::ALL {
+            assert_eq!(Preset::from_name(preset.name()), Some(preset));
+            assert_eq!(Sound::new(preset).get(), preset);
+        }
+        assert_eq!(Preset::from_name(" PHONK "), Some(Preset::Phonk));
+        assert_eq!(Preset::from_name("loud"), None);
+        assert_eq!(Preset::default(), Preset::Tuned);
+        assert!(!Preset::suggested().contains(&"phonk"));
     }
 }

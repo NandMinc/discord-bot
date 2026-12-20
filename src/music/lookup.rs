@@ -408,9 +408,8 @@ mod tests {
             );
             assert!(found.songs.len() >= at_least);
             let audio = lookup.audio(first).await.unwrap();
-            let ready = crate::music::player::input(reqwest::Client::new(), audio)
-                .make_playable_async(crate::music::eq::codecs(), songbird::input::codecs::get_probe())
-                .await;
+            let sound = crate::music::eq::Sound::new(crate::music::eq::Preset::Tuned);
+            let ready = crate::music::eq::tune(crate::music::player::input(reqwest::Client::new(), audio), sound).await;
             assert!(ready.unwrap().is_playable(), "{first:?}");
         };
         tokio::join!(

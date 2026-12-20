@@ -15,6 +15,7 @@ use crate::{Data, Error};
 /// Every command the bot registers with Discord.
 pub fn all() -> Vec<poise::Command<Data, Error>> {
     vec![
+        music::eq(),
         music::listen(),
         music::pause(),
         music::play(),

@@ -4,6 +4,7 @@
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 
+use super::eq::Preset;
 use super::{Song, Source};
 
 /// The table (migration 4).
@@ -27,6 +28,7 @@ pub struct Session {
     pub songs: Vec<Song>,
     pub paused: bool,
     pub duck: bool,
+    pub sound: Preset,
     /// Whom it followed (`/listen`): their ID and name.
     pub follow: Option<(u64, String)>,
 }
@@ -41,7 +43,7 @@ impl Session {
         let songs: Vec<Value> = self.songs.iter().map(song_to_json).collect();
         json!({
             "voice": self.voice, "text": self.text, "songs": songs, "paused": self.paused, "duck": self.duck,
-            "follow": self.follow,
+            "follow": self.follow, "sound": self.sound.name(),
         })
         .to_string()
     }
@@ -55,6 +57,7 @@ impl Session {
             songs: json["songs"].as_array()?.iter().filter_map(song_from_json).collect(),
             paused: json["paused"] == true,
             duck: json["duck"] == true,
+            sound: json["sound"].as_str().and_then(Preset::from_name).unwrap_or_default(),
             follow: follow[0]
                 .as_u64()
                 .filter(|id| *id != 0)
@@ -145,6 +148,7 @@ mod tests {
             ],
             paused: true,
             duck: true,
+            sound: Preset::Phonk,
             follow: Some((7, "Friend".into())),
         }
     }

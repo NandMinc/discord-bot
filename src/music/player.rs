@@ -21,7 +21,7 @@ use tokio::task::JoinHandle;
 
 use super::chat::{self, Kind};
 use super::duck::Ducker;
-use super::eq;
+use super::eq::{self, Preset, Sound};
 use super::follow::{self, Change, Follow, Heard};
 use super::lookup::{Audio, Lookup};
 use super::session::{self, Session};
@@ -70,6 +70,8 @@ struct Server {
     paused: bool,
     /// Quieter while someone talks. `None`: off.
     duck: Option<Ducker>,
+    /// How it sounds (`/eq`).
+    sound: Sound,
     /// Whose music it plays (`/listen`).
     follow: Option<Follow>,
     early: Option<Early>,
@@ -222,6 +224,7 @@ async fn join(
         track: None,
         paused: false,
         duck: None,
+        sound: Sound::new(Preset::default()),
         follow: None,
         early: None,
         fetched: VecDeque::new(),
@@ -461,13 +464,23 @@ impl EventHandler for Listener {
                     && let Some(volume) = server.duck.as_mut().and_then(|duck| duck.step(talking))
                     && let Some(track) = &server.track
                 {
-                    let _ = track.set_volume(volume * eq::volume());
+                    let _ = track.set_volume(volume * eq::FULL);
                 }
             }
             _ => {}
         }
         None
     }
+}
+
+/// Picks how the music sounds in this server, until the bot leaves. `false` when nothing is on.
+pub fn set_sound(ctx: &serenity::Context, music: &Arc<Music>, guild: GuildId, preset: Preset) -> bool {
+    match music.servers().get(&guild) {
+        Some(server) => server.sound.set(preset),
+        None => return false,
+    }
+    redraw(ctx, music, guild); // which also saves it
+    true
 }
 
 /// Switches ducking on or off; `None` switches it over.
@@ -481,7 +494,7 @@ pub async fn set_duck(ctx: &serenity::Context, music: &Arc<Music>, guild: GuildI
         }
         server.duck = on.then(Ducker::new);
         if let Some(track) = &server.track {
-            let _ = track.set_volume(eq::volume());
+            let _ = track.set_volume(eq::FULL);
         }
         on
     };
@@ -633,6 +646,17 @@ fn play(
             Ok(audio) => audio,
             Err(why) => return ended(&ctx, &music, guild, ticket, &song, Some(&why)).await,
         };
+        let Some(sound) = music.servers().get(&guild).map(|s| s.sound.clone()) else {
+            return; // stopped in the meantime
+        };
+        let tuned = match eq::tune(input(music.stream.clone(), audio), sound).await {
+            Ok(tuned) => tuned,
+            Err(e) => {
+                eprintln!("music: couldn't open {}: {e}", song.title);
+                let why = "YouTube's sound couldn't be opened.";
+                return ended(&ctx, &music, guild, ticket, &song, Some(why)).await;
+            }
+        };
         let call = match voice(&ctx).await {
             Some(voice) => voice.get(guild),
             None => None,
@@ -648,10 +672,10 @@ fn play(
             let Some(server) = servers.get_mut(&guild).filter(|s| s.queue.is_current(ticket)) else {
                 return; // skipped or stopped while it was being fetched
             };
-            let track = call.play_only_input(input(music.stream.clone(), audio));
+            let track = call.play_only_input(tuned);
             // Someone may be talking as it starts.
             let duck = server.duck.as_ref().map_or(1.0, Ducker::volume);
-            let _ = track.set_volume(duck * eq::volume());
+            let _ = track.set_volume(duck * eq::FULL);
             for event in [TrackEvent::End, TrackEvent::Error] {
                 let handler = Ended {
                     ctx: ctx.clone(),
@@ -736,7 +760,7 @@ fn buttons(panel: &Panel) -> Vec<CreateActionRow> {
             })
     };
     let duck = switch(Press::Duck, "Ducking", panel.duck);
-    let mut row = if panel.following {
+    let row = if panel.following {
         vec![duck]
     } else {
         vec![
@@ -746,8 +770,6 @@ fn buttons(panel: &Panel) -> Vec<CreateActionRow> {
             duck,
         ]
     };
-    // Only on a test bot: five buttons is the most a row holds.
-    row.extend(eq::button().map(|on| switch(Press::Eq, "EQ", on)));
     vec![CreateActionRow::Buttons(row)]
 }
 
@@ -820,7 +842,7 @@ async fn on_button(ctx: &serenity::Context, music: &Arc<Music>, pressed: &sereni
     let refusal = if music.servers().contains_key(&guild) {
         let allowed = same_call(channel_of(ctx, guild, pressed.user.id), bots_channel(ctx, guild).await);
         // A press can arrive just as following starts, before the buttons are gone.
-        let theirs = !matches!(press, Press::Duck | Press::Eq) && music.following(guild);
+        let theirs = press != Press::Duck && music.following(guild);
         allowed.err().or(theirs.then_some(FOLLOWING))
     } else {
         Some("This player is over. Start again with `/play`.") // the bot restarted since
@@ -846,10 +868,6 @@ async fn on_button(ctx: &serenity::Context, music: &Arc<Music>, pressed: &sereni
             skip(ctx, music, guild);
         }
         Press::Duck => set_duck(ctx, music, guild, None).await,
-        Press::Eq => {
-            eq::switch();
-            redraw(ctx, music, guild);
-        }
     }
 }
 
@@ -899,6 +917,7 @@ async fn save(music: &Music, guild: GuildId) {
             songs: server.queue.songs(),
             paused: server.paused || server.start_paused,
             duck: server.duck.is_some(),
+            sound: server.sound.get(),
             follow: server.follow.as_ref().map(|f| (f.user.get(), f.name.clone())),
         },
     };
@@ -942,6 +961,7 @@ fn carry_on(ctx: &serenity::Context, music: &Arc<Music>) {
             {
                 server.start_paused = true;
             }
+            set_sound(&ctx, &music, guild, session.sound);
             if session.duck {
                 set_duck(&ctx, &music, guild, Some(true)).await;
             }

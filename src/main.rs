@@ -144,11 +144,7 @@ async fn main() {
     let client = serenity::ClientBuilder::new(&config.token, intents)
         .framework(framework)
         // Pass: voices are never decrypted. The bot only notices that someone is talking (ducking, src/music/).
-        .register_songbird_from_config(
-            songbird::Config::default()
-                .decode_mode(songbird::driver::DecodeMode::Pass)
-                .codec_registry(music::eq::codecs()),
-        )
+        .register_songbird_from_config(songbird::Config::default().decode_mode(songbird::driver::DecodeMode::Pass))
         .await;
     let result = match client {
         Ok(mut client) => {

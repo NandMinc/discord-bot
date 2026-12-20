@@ -4,6 +4,7 @@ use poise::CreateReply;
 use poise::serenity_prelude as serenity;
 
 use crate::music::chat::Kind;
+use crate::music::eq::Preset;
 use crate::music::{self, player};
 use crate::{Context, Error};
 
@@ -121,6 +122,37 @@ async fn set_paused(ctx: Context<'_>, paused: bool) -> Result<(), Error> {
         }
         Ok(_) => reply(ctx, "Nothing is playing.", true).await,
     }
+}
+
+async fn suggest_sounds(_: Context<'_>, typed: &str) -> serenity::CreateAutocompleteResponse {
+    let typed = typed.trim().to_lowercase();
+    let names = Preset::suggested().into_iter().filter(|name| name.starts_with(&typed));
+    serenity::CreateAutocompleteResponse::new().set_choices(names.map(serenity::AutocompleteChoice::from).collect())
+}
+
+/// Choose how the music sounds here, until I leave the call
+#[poise::command(slash_command, guild_only)]
+pub async fn eq(
+    ctx: Context<'_>,
+    #[description = "tuned is the normal sound, none is the original"]
+    #[rename = "type"]
+    #[autocomplete = "suggest_sounds"]
+    #[max_length = 20]
+    kind: String,
+) -> Result<(), Error> {
+    let text = match (in_call(ctx).await, Preset::from_name(&kind)) {
+        (Err(why), _) => why.to_owned(),
+        (_, None) => format!("I know these: {}.", Preset::suggested().join(", ")),
+        (Ok((guild, _)), Some(preset)) => {
+            if player::set_sound(ctx.serenity_context(), &ctx.data().music, guild, preset) {
+                format!("EQ: {}", preset.name())
+            } else {
+                "Nothing is playing.".to_owned()
+            }
+        }
+    };
+    // Only they see it: some sounds are better as a surprise.
+    reply(ctx, &text, true).await
 }
 
 /// Pause the music

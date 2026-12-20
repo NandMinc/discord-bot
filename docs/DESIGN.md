@@ -336,11 +336,13 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
 - **The chat stays tidy:** a new reply removes the one before; a new song's player removes the old player and the
   replies. "Couldn't play" stays until the next reply. Leaving the call or restarting removes them all, so their IDs are
   in the database (`music_messages`). Only the bot's own music messages are ever deleted.
-- **The tuning** (`src/music/eq.txt`): one equalizer for everyone, set by Matt's ear, built into the bot; no command
-  for it. It also sets the level, about 32 dB under the original, so that 100% is a comfortable user volume (before, people
-  turned the bot down to about 30%). It's in Equalizer APO's format. A test bot follows the file as it's saved, so it's tuned while music plays, and
-  its player has an EQ button to compare with the original at about the same loudness. It
-  works inside the decoders (`eq.rs`), so with a tuning the sound is decoded and encoded again instead of passed on.
+- **The sound:** `/eq` picks a preset for the server, until the bot leaves. `tuned` is the normal one, set by Matt's ear
+  (`src/music/eq.txt`); `none` is the original at about the same loudness; `phonk` (`phonk.txt`, far too much bass) works
+  but isn't suggested, since Nathan wants it hidden. The files are in Equalizer APO's format. They also set the level,
+  about 30 dB under the original, so that 100% is a comfortable user volume (before, people turned the bot down to about
+  30%). A test bot follows `eq.txt` as it's saved, so it's tuned while music plays. The equalizer wraps each song's
+  decoder (`eq.rs`), so the sound is always decoded and encoded again instead of passed on. If it sounds hollow to
+  someone, ask about Discord's spatial audio first.
 - **In plain words:** "@bot play some songs by Polyphia" or "add RIP to the q". The AI that answers mentions names the
   songs on hidden `PLAY:` lines in the same answer (`src/music/wish.rs`), so it costs no extra request and works with any
   AI. It sees the recent messages and the queue, so short names make sense. At most 10 songs a message, or a link. The
