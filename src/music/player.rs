@@ -230,14 +230,12 @@ pub async fn add(
     (guild, channel, text): (GuildId, ChannelId, ChannelId),
     songs: Vec<Song>,
     name: Option<&str>,
-) -> String {
-    if let Err(why) = join(ctx, music, guild, channel, text).await {
-        return why.into();
-    }
+) -> Result<String, String> {
+    join(ctx, music, guild, channel, text).await?;
     let (added, next, followed) = {
         let mut servers = music.servers();
         let Some(server) = servers.get_mut(&guild) else {
-            return "The music was stopped.".into();
+            return Err("The music was stopped.".into());
         };
         // Songs of their own choice: following would cut them off at the next change.
         let followed = server.follow.take();
@@ -249,13 +247,70 @@ pub async fn add(
     fetch_early(music, guild);
     redraw(ctx, music, guild);
     let mut reply = added_text(&songs, added, name);
+    if added == 0 {
+        return Err(reply); // the queue is full
+    }
     if let Some(follow) = followed {
         if follow.is_paused() {
             set_paused(ctx, music, guild, Some(false));
         }
         reply += &format!("\nI've stopped following {}.", super::plain(&follow.name));
     }
-    reply
+    Ok(reply)
+}
+
+/// What's playing and waiting, for the AI. `None` when nothing is.
+pub fn queue_for_ai(music: &Music, guild: GuildId) -> Option<String> {
+    let servers = music.servers();
+    let queue = &servers.get(&guild)?.queue;
+    queue.now().map(|_| queue.describe())
+}
+
+/// Adds the songs someone asked for in plain words (`wish.rs`), and returns the note about them. The first one starts
+/// as soon as it's found, while the others are still being looked up.
+pub async fn grant(
+    ctx: &serenity::Context,
+    music: &Arc<Music>,
+    (guild, text): (GuildId, ChannelId),
+    user: UserId,
+    wishes: Vec<String>,
+) -> String {
+    let channel = match same_call(channel_of(ctx, guild, user), bots_channel(ctx, guild).await) {
+        Ok(channel) => channel,
+        Err(why) => return why.into(),
+    };
+    let lookups: Vec<_> = wishes
+        .into_iter()
+        .map(|wish| {
+            let music = music.clone();
+            tokio::spawn(async move { music.lookup.find(&super::parse(&wish)?).await })
+        })
+        .collect();
+    let (mut added, mut missing, mut extra) = (Vec::new(), 0, String::new());
+    for lookup in lookups {
+        let Ok(Ok(found)) = lookup.await else {
+            missing += 1;
+            continue;
+        };
+        // Its own reply says what fitted in the queue: "Added ...", perhaps with a line about following.
+        match add(ctx, music, (guild, channel, text), found.songs, found.name.as_deref()).await {
+            Ok(reply) => {
+                let (first, more) = reply.split_once('\n').unwrap_or((reply.as_str(), ""));
+                added.push(first.trim_start_matches("Added ").to_owned());
+                extra += more;
+            }
+            Err(why) => {
+                extra += &why;
+                break;
+            }
+        }
+    }
+    let note = super::wish::note(&added, missing);
+    [note, extra]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// What someone in this server is playing, from their status.
@@ -282,6 +337,14 @@ pub async fn listen_to(
         server.follow = Some(Follow::new(user, name.to_owned()));
     }
     let heard = playing(ctx, guild, user);
+    if heard.is_none() {
+        // Enough to tell "Discord sends nothing" (offline, invisible, not shared) from "sent, but not understood".
+        let seen = ctx.cache.guild(guild).map(|g| match g.presences.get(&user) {
+            Some(presence) => format!("{:?}, {}", presence.status, follow::outline(&presence.activities)),
+            None => "offline or invisible".into(),
+        });
+        eprintln!("music: /listen saw no music: {}", seen.unwrap_or_default());
+    }
     let name = super::plain(name);
     let reply = if heard.is_some() {
         format!("Following {name}.")

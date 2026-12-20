@@ -20,9 +20,12 @@ pub struct Heard {
 /// The song in a status, if it shows one.
 pub fn heard(activities: &[Activity]) -> Option<Heard> {
     activities.iter().find_map(|activity| {
+        if activity.kind != ActivityType::Listening {
+            return None;
+        }
         let name = activity.name.to_lowercase();
-        let spotify = name == "spotify" && activity.kind == ActivityType::Listening;
-        if !spotify && !name.contains("youtube music") {
+        let youtube = name.contains("youtube music");
+        if name != "spotify" && !youtube || youtube && !youtube_plays(activity) {
             return None;
         }
         let tidy = |text: &Option<String>| {
@@ -41,6 +44,34 @@ pub fn heard(activities: &[Activity]) -> Option<Heard> {
             ends,
         })
     })
+}
+
+/// Whether a YouTube Music status is a song that's playing. PreMiD keeps a paused song up, with a pause icon, and also
+/// shows ads, browsing and its privacy mode, without an artist or without the icon that says it plays.
+fn youtube_plays(activity: &Activity) -> bool {
+    let icon = activity.assets.as_ref().and_then(|a| a.small_image.as_deref());
+    let timed = activity.timestamps.as_ref().is_some_and(|t| t.end.is_some());
+    let paused = icon.is_some_and(|icon| icon.to_lowercase().contains("pause"));
+    activity.state.is_some() && !paused && (icon.is_some() || timed)
+}
+
+/// What a status holds, for the log when no music is found in it: names and which parts are there, not their text.
+pub fn outline(activities: &[Activity]) -> String {
+    let parts = activities.iter().map(|a| {
+        let icon = a.assets.as_ref().is_some_and(|x| x.small_image.is_some());
+        let end = a.timestamps.as_ref().is_some_and(|t| t.end.is_some());
+        let (details, state) = (a.details.is_some(), a.state.is_some());
+        format!(
+            "{:?} {:?} (details {details}, state {state}, icon {icon}, end {end})",
+            a.kind, a.name
+        )
+    });
+    let parts: Vec<String> = parts.collect();
+    if parts.is_empty() {
+        "no activities".into()
+    } else {
+        parts.join("; ")
+    }
 }
 
 /// What to do about a new status.
@@ -159,18 +190,50 @@ mod tests {
         assert_eq!((heard.song.secs, heard.ends), (Some(248), Some(1_248_440)));
     }
 
+    /// A YouTube Music status as PreMiD sends it (its source, Dec 2026).
+    fn premid(kind: u8, state: Option<&str>, icon: Option<&str>) -> Option<Heard> {
+        status(
+            json!([{"name": "YouTube Music", "type": kind, "details": "Song", "state": state,
+                       "assets": {"large_image": "mp:external/a/cover.png", "small_image": icon}, "created_at": 1}]),
+        )
+    }
+
     #[test]
-    fn reads_youtube_music_but_not_other_things() {
-        let of =
-            |name: &str, kind: u8| status(json!([{"name": name, "type": kind, "details": "Song", "created_at": 1}]));
-        assert!(of("YouTube Music", 2).is_some());
-        assert!(of("YouTube Music", 0).is_some(), "some tools show it as a game");
+    fn reads_youtube_music_from_premid() {
+        let play = Some("mp:external/a/https/cdn.rcd.gg/PreMiD/resources/play.png");
+        assert_eq!(
+            premid(2, Some("Artist"), play).unwrap().song.search_text(),
+            "Artist - Song"
+        );
+        let pause = Some("mp:external/a/https/cdn.rcd.gg/PreMiD/resources/pause.png");
+        assert!(premid(2, Some("Artist"), pause).is_none(), "paused, though still shown");
+        assert!(premid(2, None, None).is_none(), "an ad, or privacy mode");
+        assert!(premid(0, Some("Songs"), None).is_none(), "browsing the library");
+    }
+
+    #[test]
+    fn reads_nothing_from_other_activities() {
+        let of = |name: &str, kind: u8| {
+            let times = json!({"start": 1, "end": 2});
+            status(
+                json!([{"name": name, "type": kind, "details": "Song", "state": "A", "timestamps": times, "created_at": 1}]),
+            )
+        };
+        assert!(of("YouTube Music", 2).is_some(), "another tool, without icons");
         assert!(of("YouTube", 3).is_none());
         assert!(of("Spotify", 0).is_none(), "a game called Spotify");
         assert!(
             status(json!([{"name": "Spotify", "type": 2, "created_at": 1}])).is_none(),
             "no title"
         );
+    }
+
+    #[test]
+    fn the_log_outline_leaves_out_what_they_play() {
+        let activity = json!([{"name": "Spotify", "type": 2, "details": "Secret Song", "created_at": 1}]);
+        let outline = outline(&serde_json::from_value::<Vec<Activity>>(activity).unwrap());
+        assert!(outline.contains("Spotify") && outline.contains("details true") && !outline.contains("Secret"));
+        assert_eq!(super::outline(&[]), "no activities");
     }
 
     #[test]

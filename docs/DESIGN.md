@@ -335,6 +335,10 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
 - **The chat stays tidy:** a new reply removes the one before; a new song's player removes the old player and the
   replies. "Couldn't play" stays until the next reply. Leaving the call or restarting removes them all, so their IDs are
   in the database (`music_messages`). Only the bot's own music messages are ever deleted.
+- **In plain words:** "@bot play some songs by Polyphia" or "add RIP to the q". The AI that answers mentions names the
+  songs on hidden `PLAY:` lines in the same answer (`src/music/wish.rs`), so it costs no extra request and works with any
+  AI. It sees the recent messages and the queue, so short names make sense. At most 10 songs a message, or a link. The
+  note under the reply comes from the bot, not the AI: it names what was really found and added.
 - **Ducking** (off by default): the music drops to 20% while someone talks, once the sound
   has gone on for half a second (so a click or a flickering microphone does nothing). Switched with a button on the player or
   `/play`'s `duck` option, until the bot leaves. **The bot can't hear what's said:** it only notices that sound is
@@ -352,7 +356,8 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
   `Dockerfile`.
 
 - **`/listen [user]`** follows what someone in the same call is playing (yourself by default), from their Discord
-  status: Spotify once it's connected to Discord, YouTube Music through a browser extension such as PreMiD (not tried).
+  status: Spotify once it's connected to Discord, YouTube Music through the PreMiD browser extension (its pause icon
+  tells a paused song, which it keeps showing). When no music is found, the log says what the status held, not the titles.
   It needs the **Presence intent** switched on in the developer portal, or Discord refuses the connection. If they skip,
   the bot switches at once. If their song simply ended, the bot finishes its own copy first, since it runs some seconds
   behind. It pauses and resumes with them (after 2 s, since a status can drop out for a moment). They choose the songs,
