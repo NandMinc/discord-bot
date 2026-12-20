@@ -4,7 +4,6 @@
 //! song's `Ticket` says whether its turn is still on after the wait.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -20,7 +19,7 @@ use songbird::{Call, CoreEvent, Event, EventContext, EventHandler, Songbird, Tra
 use tokio::task::JoinHandle;
 
 use super::chat::{self, Kind};
-use super::duck::Ducker;
+use super::duck::{self, Ducker};
 use super::eq::{self, Preset, Sound};
 use super::follow::{self, Change, Follow, Heard};
 use super::lookup::{Audio, Lookup};
@@ -472,20 +471,29 @@ fn listen(call: &mut Call, music: &Arc<Music>, guild: GuildId) {
 struct Listener {
     music: Arc<Music>,
     guild: GuildId,
-    /// Sound arrived since the last tick.
-    heard: Arc<AtomicBool>,
+    /// Whose sound arrived since the last tick.
+    heard: Arc<Mutex<Vec<u32>>>,
 }
 
 #[serenity::async_trait]
 impl EventHandler for Listener {
     async fn act(&self, event: &EventContext<'_>) -> Option<Event> {
         match event {
-            EventContext::RtpPacket(_) => self.heard.store(true, Ordering::Relaxed),
+            EventContext::RtpPacket(packet) => {
+                let person = packet.rtp().get_ssrc();
+                let mut heard = self.heard.lock().unwrap_or_else(PoisonError::into_inner);
+                if !heard.contains(&person) {
+                    heard.push(person);
+                }
+            }
             // Every 20 ms. Its own list of who's talking needs decrypted sound, so it isn't used.
             EventContext::VoiceTick(_) => {
-                let talking = self.heard.swap(false, Ordering::Relaxed);
+                let heard = std::mem::take(&mut *self.heard.lock().unwrap_or_else(PoisonError::into_inner));
                 if let Some(server) = self.music.servers().get_mut(&self.guild)
-                    && let Some(volume) = server.duck.as_mut().and_then(|duck| duck.step(talking))
+                    && let Some(volume) = server
+                        .duck
+                        .as_mut()
+                        .and_then(|duck| duck.step(&heard, &duck::settings()))
                     && let Some(track) = &server.track
                 {
                     let _ = track.set_volume(volume * eq::FULL);

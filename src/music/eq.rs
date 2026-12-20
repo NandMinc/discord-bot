@@ -6,6 +6,7 @@
 //! change within a second, so it can be tuned while music plays.
 
 use std::f64::consts::{FRAC_1_SQRT_2, TAU};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 use std::time::Duration;
@@ -220,24 +221,25 @@ fn set(tuning: Tuning) {
     VERSION.fetch_add(1, Ordering::Release);
 }
 
-/// Follows a tuning file on disk, for a test bot. A mistake in it is printed, and the last good tuning stays.
-pub async fn follow(path: String) {
-    println!("EQ: following {path}");
+/// Takes over a changed `eq.txt` (a test bot). `Ok` says what it read.
+pub fn apply(text: &str) -> Result<String, String> {
+    let tuning = parse(text)?;
+    let what = format!("{} filters, preamp {:.1} dB", tuning.filters.len(), tuning.preamp_db);
+    set(tuning);
+    Ok(what)
+}
+
+/// Follows a settings file on disk, for a test bot. A mistake in it is printed, and the last good settings stay.
+pub async fn follow(path: PathBuf, apply: fn(&str) -> Result<String, String>) {
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let mut last = None;
     loop {
         if let Ok(text) = tokio::fs::read_to_string(&path).await
             && last.as_ref() != Some(&text)
         {
-            match parse(&text) {
-                Ok(tuning) => {
-                    println!(
-                        "EQ: {} filters, preamp {:.1} dB",
-                        tuning.filters.len(),
-                        tuning.preamp_db
-                    );
-                    set(tuning);
-                }
-                Err(why) => println!("EQ: {why}; keeping the last one"),
+            match apply(&text) {
+                Ok(what) => println!("{name}: {what}"),
+                Err(why) => println!("{name}: {why}; keeping the last one"),
             }
             last = Some(text);
         }

@@ -349,12 +349,14 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
   `QUEUE:` line replaces or clears the queue; nothing is taken away until a new song has been found. The AI
   doesn't guess artists: a title alone is looked for among YouTube Music's songs, then on YouTube. The
   note under the reply comes from the bot, not the AI: it names what was really found and added.
-- **Ducking** (off by default): the music drops to 20% while someone talks, once the sound
-  has gone on for half a second (so a click or a flickering microphone does nothing). Switched with a button on the player or
-  `/play`'s `duck` option, until the bot leaves. **The bot can't hear what's said:** it only notices that sound is
-  arriving and never decrypts it (`DecodeMode::Pass`). That also avoids songbird's open bug with receiving encrypted
-  sound (its #310). While it's off the bot is deafened and gets nothing. It can't tell loud from soft, so an open
-  microphone with background noise keeps the music down; another bot playing sound does too.
+- **Ducking** (off by default): the music goes down to about 40% while someone talks, once their sound has gone on for
+  half a second (so a click or a flickering microphone does nothing). Switched with a button on the player or `/play`'s
+  `duck` option, until the bot leaves. The numbers are in `src/music/duck.txt`, which a test bot follows as it's saved.
+  **The bot can't hear what's said:** it only notices whose sound is arriving and never decrypts it (`DecodeMode::Pass`).
+  That also avoids songbird's open bug with receiving encrypted sound (its #310). While it's off the bot is deafened and
+  gets nothing. It can't tell loud from soft, so it goes by time: each person counts separately, and one whose sound goes
+  on for 25 s without a pause has a microphone left open, and is ignored until it has been silent for 2 s. Another bot
+  playing sound counts as a person too.
 - **It leaves** after 3 minutes with nothing to play, or 30 s with nobody listening. Three failures in a row empty the
   queue.
 - **The next song is fetched while one plays**, not earlier, because YouTube's addresses expire. The first song takes

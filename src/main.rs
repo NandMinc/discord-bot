@@ -78,8 +78,10 @@ async fn main() {
         }
     };
 
-    if let Some(path) = config.eq_file {
-        tokio::spawn(music::eq::follow(path));
+    if let Some(folder) = config.tuning_dir {
+        let folder = std::path::PathBuf::from(folder);
+        tokio::spawn(music::eq::follow(folder.join("eq.txt"), music::eq::apply));
+        tokio::spawn(music::eq::follow(folder.join("duck.txt"), music::duck::apply));
     }
     let music = Arc::new(music::player::Music::new(config.ytdlp, db.clone()));
 
