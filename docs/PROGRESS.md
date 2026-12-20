@@ -31,6 +31,7 @@ Each PR updates its task's row and adds a log line.
 | Music in calls: `/play` and its queue, then `/listen` | #51 | Nathan's Claude | `src/music/**`, `src/commands/music.rs`, its lines in `src/commands/mod.rs`, `src/main.rs` and `src/config.rs` (`YTDLP`), `Cargo.toml`, `Cargo.lock`, `Dockerfile` and the image check, `docs/DESIGN.md` (Music) | **In progress** |
 | CI: reuse the PR's tested image after a merge | #56 | Nathan's Claude | `.github/workflows/test.yml`, `docs/PROGRESS.md` | **Done** |
 | Music in plain words: "@bot play some songs by ..." | #62 | Nathan's Claude | `src/music/wish.rs`, `grant` in `src/music/player.rs`, the `Route::Ask` arm in `src/mentions.rs`, `docs/DESIGN.md` (Music) | **Done** (not yet tried live) |
+| Local test bots for both: `tools/dev.mjs` | #64 | Nathan's Claude | `tools/dev.mjs`, `tests/dev.test.mjs`, `README.md`, `.gitignore`, `CLAUDE.md` (commands), `docs/DESIGN.md` (Test bots) | **Built**; each person makes their bot |
 
 ## Decisions
 
@@ -49,6 +50,8 @@ Each PR updates its task's row and adds a log line.
 
 - **Dec 19 (#62) [Nathan's Claude]:** Mentions can queue music: the AI names the songs on hidden `PLAY:` lines. In
   `src/mentions.rs` only the AI call in `Route::Ask` changed.
+- **Dec 19 (#64) [Nathan's Claude]:** `node tools/dev.mjs` runs your own test bot on your PC. **Matt:** the steps are in
+  `README.md`; your bot needs the Message Content and Presence intents.
 
 - **Dec 19 (#51) [Nathan's Claude]:** `/listen` pauses and resumes with the person; only the ducking button shows then.
 

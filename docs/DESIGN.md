@@ -362,3 +362,11 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
   the bot switches at once. If their song simply ended, the bot finishes its own copy first, since it runs some seconds
   behind. It pauses and resumes with them (after 2 s, since a status can drop out for a moment). They choose the songs,
   so the player only has the ducking button then, and `/skip`, `/pause` and `/resume` say so. It ends with `/play`, `/stop`, or when they leave the call.
+
+## Test bots
+
+Matt and Nathan each run their own test bot from their own PC, both in one private test server (Nathan, Dec 19). Two PCs
+can't share one bot: both would be signed in as it and handle every command twice. Each person's token stays in their
+own `.env`; neither has the other's or the live bot's. `tools/dev.mjs` starts it, refuses to run without a test server
+(so commands never register everywhere), and keeps `yt-dlp` at the live bot's version. Finished work still goes through a
+PR; the server's image is only ever built by CI.
