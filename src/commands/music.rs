@@ -1,4 +1,4 @@
-//! `/play`, `/skip`, `/pause`, `/resume`, `/stop` and `/queue` (#51). The work is in `src/music/`.
+//! `/play`, `/listen`, `/skip`, `/pause`, `/resume`, `/stop` and `/queue` (#51). The work is in `src/music/`.
 
 use poise::CreateReply;
 use poise::serenity_prelude as serenity;
@@ -53,9 +53,7 @@ pub async fn play(
             let text = player::add(
                 ctx.serenity_context(),
                 music,
-                guild,
-                channel,
-                ctx.channel_id(),
+                (guild, channel, ctx.channel_id()),
                 found.songs,
                 name,
             )
@@ -66,6 +64,25 @@ pub async fn play(
             text
         }
     };
+    reply(ctx, &text, false).await
+}
+
+/// Play along with what someone in the call is playing on Spotify or YouTube Music
+#[poise::command(slash_command, guild_only, user_cooldown = 3)]
+pub async fn listen(
+    ctx: Context<'_>,
+    #[description = "Whose music to follow (leave empty for yours)"] user: Option<serenity::User>,
+) -> Result<(), Error> {
+    let (guild, channel) = match in_call(ctx).await {
+        Ok(place) => place,
+        Err(why) => return reply(ctx, why, true).await,
+    };
+    let user = user.as_ref().unwrap_or(ctx.author());
+    // Joining can take longer than the 3 seconds Discord waits.
+    ctx.defer().await?;
+    let place = (guild, channel, ctx.channel_id());
+    let music = &ctx.data().music;
+    let text = player::listen_to(ctx.serenity_context(), music, place, user.id, user.display_name()).await;
     reply(ctx, &text, false).await
 }
 

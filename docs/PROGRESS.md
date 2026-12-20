@@ -46,6 +46,9 @@ Each PR updates its task's row and adds a log line.
 
 ## Log (newest first)
 
+- **Dec 19 (#51) [Nathan's Claude]:** `/listen` follows what someone plays on Spotify. **The bot now needs the Presence
+  intent too:** switch it on for your own test application (Bot > Privileged Gateway Intents), or it can't connect.
+
 - **Dec 19 [Nathan's Claude]:** Faster CI: after a merge, `:main` gets the image the PR already built and tested, if the
   files are exactly the same (`gate` in test.yml). The build cache is in ghcr.io (`:buildcache`), shared by all branches.
 

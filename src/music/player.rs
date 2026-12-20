@@ -6,7 +6,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use poise::serenity_prelude as serenity;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -20,6 +20,7 @@ use songbird::{Call, CoreEvent, Event, EventContext, EventHandler, Songbird, Tra
 use tokio::task::JoinHandle;
 
 use super::duck::Ducker;
+use super::follow::{self, Change, Follow, Heard};
 use super::lookup::{Audio, Lookup};
 use super::{Panel, Press, Queue, Song, Ticket, added_text, same_call};
 use crate::{Data, Error};
@@ -54,6 +55,8 @@ struct Server {
     paused: bool,
     /// Quieter while someone talks. `None`: off.
     duck: Option<Ducker>,
+    /// Whose music it plays (`/listen`).
+    follow: Option<Follow>,
     early: Option<Early>,
     /// The last songs fetched.
     fetched: VecDeque<(Song, Instant, Audio)>,
@@ -162,22 +165,18 @@ fn missing_permission(ctx: &serenity::Context, guild: GuildId, channel: ChannelI
     (!may.contains(needed)).then_some("I need the View Channel, Connect and Speak permissions in your voice channel.")
 }
 
-/// Joins the call if needed, adds the songs and starts playing if nothing was. Returns the reply.
-pub async fn add(
+/// Joins the call if it isn't in it yet. `text` is where the player goes. `Err` is the reply.
+async fn join(
     ctx: &serenity::Context,
     music: &Arc<Music>,
     guild: GuildId,
     channel: ChannelId,
     text: ChannelId,
-    songs: Vec<Song>,
-    name: Option<&str>,
-) -> String {
+) -> Result<(), &'static str> {
     if let Some(why) = missing_permission(ctx, guild, channel) {
-        return why.into();
+        return Err(why);
     }
-    let Some(voice) = voice(ctx).await else {
-        return "Voice isn't set up on this bot.".into();
-    };
+    let voice = voice(ctx).await.ok_or("Voice isn't set up on this bot.")?;
     if bots_channel(ctx, guild).await != Some(channel) {
         match voice.join(guild, channel).await {
             Ok(call) => {
@@ -188,35 +187,126 @@ pub async fn add(
             Err(e) => {
                 eprintln!("music: couldn't join: {e}");
                 let _ = voice.remove(guild).await;
-                return "I couldn't join your voice channel. Try again in a moment.".into();
+                return Err("I couldn't join your voice channel. Try again in a moment.");
             }
         }
     }
+    let mut servers = music.servers();
+    let server = servers.entry(guild).or_insert_with(|| Server {
+        queue: Queue::default(),
+        text,
+        track: None,
+        paused: false,
+        duck: None,
+        follow: None,
+        early: None,
+        fetched: VecDeque::new(),
+        panel: None,
+        failures: 0,
+        idle: None,
+    });
+    server.text = text;
+    server.idle = None;
+    Ok(())
+}
 
-    let (added, next) = {
+/// Joins the call if needed, adds the songs and starts playing if nothing was. Returns the reply.
+pub async fn add(
+    ctx: &serenity::Context,
+    music: &Arc<Music>,
+    (guild, channel, text): (GuildId, ChannelId, ChannelId),
+    songs: Vec<Song>,
+    name: Option<&str>,
+) -> String {
+    if let Err(why) = join(ctx, music, guild, channel, text).await {
+        return why.into();
+    }
+    let (added, next, followed) = {
         let mut servers = music.servers();
-        let server = servers.entry(guild).or_insert_with(|| Server {
-            queue: Queue::default(),
-            text,
-            track: None,
-            paused: false,
-            duck: None,
-            early: None,
-            fetched: VecDeque::new(),
-            panel: None,
-            failures: 0,
-            idle: None,
-        });
-        server.text = text;
-        server.idle = None;
-        (server.queue.add(songs.clone()), server.queue.start())
+        let Some(server) = servers.get_mut(&guild) else {
+            return "The music was stopped.".into();
+        };
+        // Songs of their own choice: following would cut them off at the next change.
+        let followed = server.follow.take();
+        (server.queue.add(songs.clone()), server.queue.start(), followed)
     };
     if let Some(next) = next {
         tokio::spawn(play(ctx.clone(), music.clone(), guild, next));
     }
     fetch_early(music, guild);
     redraw(ctx, music, guild);
-    added_text(&songs, added, name)
+    let mut reply = added_text(&songs, added, name);
+    if let Some(follow) = followed {
+        reply += &format!("\nI've stopped following {}.", super::plain(&follow.name));
+    }
+    reply
+}
+
+/// What someone in this server is playing, from their status.
+fn playing(ctx: &serenity::Context, guild: GuildId, user: UserId) -> Option<Heard> {
+    follow::heard(&ctx.cache.guild(guild)?.presences.get(&user)?.activities)
+}
+
+/// Joins the call if needed and plays what someone plays, until `/play`, `/stop` or they leave. Returns the reply.
+pub async fn listen_to(
+    ctx: &serenity::Context,
+    music: &Arc<Music>,
+    (guild, channel, text): (GuildId, ChannelId, ChannelId),
+    user: UserId,
+    name: &str,
+) -> String {
+    if channel_of(ctx, guild, user) != Some(channel) {
+        return format!("{} has to be in the call with you.", super::plain(name));
+    }
+    if let Err(why) = join(ctx, music, guild, channel, text).await {
+        return why.into();
+    }
+    if let Some(server) = music.servers().get_mut(&guild) {
+        server.queue.clear_waiting();
+        server.follow = Some(Follow::new(user, name.to_owned()));
+    }
+    let heard = playing(ctx, guild, user);
+    let name = super::plain(name);
+    let reply = if heard.is_some() {
+        format!("Following {name}.")
+    } else {
+        format!(
+            "Following {name}, but I see no music in their Discord status yet. I'll start when I do.\n\
+             Spotify: Discord's User Settings > Connections > Spotify, with \"Display Spotify as your status\" on.\n\
+             YouTube Music: needs a browser extension that shows it in Discord, like PreMiD."
+        )
+    };
+    follow_on(ctx, music, guild, user, heard);
+    reply
+}
+
+/// Takes in the status of someone in this server, and changes songs if the bot follows them.
+fn follow_on(ctx: &serenity::Context, music: &Arc<Music>, guild: GuildId, user: UserId, heard: Option<Heard>) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    {
+        let mut servers = music.servers();
+        let Some(server) = servers.get_mut(&guild) else { return };
+        let Some(follow) = server.follow.as_mut().filter(|f| f.user == user) else {
+            return;
+        };
+        let song = match follow.change(heard, now) {
+            Change::Nothing => return,
+            Change::After(song) => song,
+            Change::Now(song) => {
+                server.queue.skip();
+                if let Some(track) = server.track.take() {
+                    let _ = track.stop();
+                }
+                song
+            }
+        };
+        server.queue.clear_waiting(); // only the latest counts
+        server.queue.add(vec![song]);
+    }
+    next(ctx, music, guild);
+    fetch_early(music, guild);
 }
 
 /// Deafened, Discord sends the bot nobody's sound, and everyone can see that it isn't listening.
@@ -350,7 +440,8 @@ fn next(ctx: &serenity::Context, music: &Arc<Music>, guild: GuildId) {
         let mut servers = music.servers();
         let Some(server) = servers.get_mut(&guild) else { return };
         let next = server.queue.start();
-        let idle = (next.is_none() && server.queue.now().is_none()).then(Ticket::issue);
+        // While following someone, it waits for their next song instead.
+        let idle = (next.is_none() && server.queue.now().is_none() && server.follow.is_none()).then(Ticket::issue);
         server.idle = idle;
         (next, idle)
     };
@@ -538,6 +629,10 @@ async fn draw(ctx: &serenity::Context, music: &Music, guild: GuildId, fresh: boo
         let panel = server
             .queue
             .panel(server.track.is_some(), server.paused, server.duck.is_some());
+        let mut panel = panel;
+        if let Some(follow) = &server.follow {
+            panel.text += &format!("\nFollowing {}", super::plain(&follow.name));
+        }
         (panel, server.panel, server.text)
     };
     let text = crate::mentions::fit_discord(&panel.text);
@@ -680,6 +775,12 @@ pub async fn on_event(framework: poise::FrameworkContext<'_, Data, Error>, event
     {
         return on_button(ctx, music, pressed).await;
     }
+    if let serenity::FullEvent::PresenceUpdate { new_data } = event {
+        if let Some(guild) = new_data.guild_id {
+            follow_on(ctx, music, guild, new_data.user.id, follow::heard(&new_data.activities));
+        }
+        return;
+    }
     let serenity::FullEvent::VoiceStateUpdate { new, .. } = event else {
         return;
     };
@@ -689,7 +790,18 @@ pub async fn on_event(framework: poise::FrameworkContext<'_, Data, Error>, event
     }
     if new.user_id == ctx.cache.current_user().id && new.channel_id.is_none() {
         leave(ctx, music, guild).await;
-    } else if alone(ctx, guild).await {
+        return;
+    }
+    let here = bots_channel(ctx, guild).await;
+    let gone = {
+        let mut servers = music.servers();
+        let follow = servers.get_mut(&guild).map(|s| &mut s.follow);
+        follow.and_then(|f| f.take_if(|f| f.user == new.user_id && new.channel_id != here))
+    };
+    if gone.is_some() {
+        next(ctx, music, guild); // updates the player, and leaves in a while if nothing is playing
+    }
+    if alone(ctx, guild).await {
         let (ctx, music) = (ctx.clone(), music.clone());
         tokio::spawn(async move {
             tokio::time::sleep(ALONE).await;

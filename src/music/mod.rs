@@ -5,6 +5,7 @@
 //! comes from YouTube.
 
 pub mod duck;
+pub mod follow;
 pub mod lookup;
 pub mod player;
 
