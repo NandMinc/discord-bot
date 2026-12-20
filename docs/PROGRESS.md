@@ -45,6 +45,9 @@ Each PR updates its task's row and adds a log line.
 
 ## Log (newest first)
 
+- **Dec 19 (#51) [Nathan's Claude]:** Ducking: an option that turns the music down while someone talks, without the bot
+  being able to hear them. Not tried in a real call yet.
+
 - **Dec 19 (#51) [Nathan's Claude]:** Music plays in a real call (Nathan tried it). The player message has ⏮ ⏯ ⏭
   buttons.
 

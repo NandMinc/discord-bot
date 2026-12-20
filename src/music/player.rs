@@ -4,6 +4,7 @@
 //! song's `Ticket` says whether its turn is still on after the wait.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -15,9 +16,10 @@ use serenity::{
 };
 use songbird::input::{HttpRequest, Input};
 use songbird::tracks::{PlayMode, TrackHandle};
-use songbird::{Event, EventContext, EventHandler, Songbird, TrackEvent};
+use songbird::{Call, CoreEvent, Event, EventContext, EventHandler, Songbird, TrackEvent};
 use tokio::task::JoinHandle;
 
+use super::duck::Ducker;
 use super::lookup::{Audio, Lookup};
 use super::{Panel, Press, Queue, Song, Ticket, added_text, same_call};
 use crate::{Data, Error};
@@ -50,6 +52,8 @@ struct Server {
     /// The song that's sounding. `None` while one is being fetched.
     track: Option<TrackHandle>,
     paused: bool,
+    /// Quieter while someone talks. `None`: off.
+    duck: Option<Ducker>,
     early: Option<Early>,
     /// The last songs fetched.
     fetched: VecDeque<(Song, Instant, Audio)>,
@@ -176,11 +180,10 @@ pub async fn add(
     };
     if bots_channel(ctx, guild).await != Some(channel) {
         match voice.join(guild, channel).await {
-            // It never listens: deafened, so everyone can see that.
             Ok(call) => {
-                if let Err(e) = call.lock().await.deafen(true).await {
-                    eprintln!("music: couldn't deafen: {e}");
-                }
+                let mut call = call.lock().await;
+                listen(&mut call, music, guild);
+                deafen(&mut call, true).await; // until ducking is switched on
             }
             Err(e) => {
                 eprintln!("music: couldn't join: {e}");
@@ -197,6 +200,7 @@ pub async fn add(
             text,
             track: None,
             paused: false,
+            duck: None,
             early: None,
             fetched: VecDeque::new(),
             panel: None,
@@ -213,6 +217,77 @@ pub async fn add(
     fetch_early(music, guild);
     redraw(ctx, music, guild);
     added_text(&songs, added, name)
+}
+
+/// Deafened, Discord sends the bot nobody's sound, and everyone can see that it isn't listening.
+async fn deafen(call: &mut Call, deaf: bool) {
+    if let Err(e) = call.deafen(deaf).await {
+        eprintln!("music: couldn't change deafening: {e}");
+    }
+}
+
+/// Starts noticing when people talk, for ducking. Only that sound arrives counts: it's never decrypted (main.rs picks
+/// `DecodeMode::Pass`), so the bot can't hear what anyone says.
+fn listen(call: &mut Call, music: &Arc<Music>, guild: GuildId) {
+    call.remove_all_global_events(); // from an earlier join
+    let listener = Listener {
+        music: music.clone(),
+        guild,
+        heard: Arc::default(),
+    };
+    call.add_global_event(CoreEvent::RtpPacket.into(), listener.clone());
+    call.add_global_event(CoreEvent::VoiceTick.into(), listener);
+}
+
+/// Notices people talking, and moves the volume.
+#[derive(Clone)]
+struct Listener {
+    music: Arc<Music>,
+    guild: GuildId,
+    /// Sound arrived since the last tick.
+    heard: Arc<AtomicBool>,
+}
+
+#[serenity::async_trait]
+impl EventHandler for Listener {
+    async fn act(&self, event: &EventContext<'_>) -> Option<Event> {
+        match event {
+            EventContext::RtpPacket(_) => self.heard.store(true, Ordering::Relaxed),
+            // Every 20 ms. Its own list of who's talking needs decrypted sound, so it isn't used.
+            EventContext::VoiceTick(_) => {
+                let talking = self.heard.swap(false, Ordering::Relaxed);
+                if let Some(server) = self.music.servers().get_mut(&self.guild)
+                    && let Some(volume) = server.duck.as_mut().and_then(|duck| duck.step(talking))
+                    && let Some(track) = &server.track
+                {
+                    let _ = track.set_volume(volume);
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+}
+
+/// Switches ducking on or off; `None` switches it over.
+pub async fn set_duck(ctx: &serenity::Context, music: &Arc<Music>, guild: GuildId, on: Option<bool>) {
+    let on = {
+        let mut servers = music.servers();
+        let Some(server) = servers.get_mut(&guild) else { return };
+        let on = on.unwrap_or(server.duck.is_none());
+        if on == server.duck.is_some() {
+            return;
+        }
+        server.duck = on.then(Ducker::new);
+        if let Some(track) = &server.track {
+            let _ = track.set_volume(1.0);
+        }
+        on
+    };
+    redraw(ctx, music, guild);
+    if let Some(call) = voice(ctx).await.and_then(|voice| voice.get(guild)) {
+        deafen(&mut *call.lock().await, !on).await;
+    }
 }
 
 /// Skips the current song. Returns its label, or `None` when nothing was playing.
@@ -366,6 +441,9 @@ fn play(
                 return; // skipped or stopped while it was being fetched
             };
             let track = call.play_only_input(input(music.stream.clone(), audio));
+            if let Some(duck) = &server.duck {
+                let _ = track.set_volume(duck.volume()); // someone may be talking as it starts
+            }
             for event in [TrackEvent::End, TrackEvent::Error] {
                 let handler = Ended {
                     ctx: ctx.clone(),
@@ -434,6 +512,13 @@ fn buttons(panel: &Panel) -> Vec<CreateActionRow> {
         button(Press::Back, "⏮️", panel.back),
         button(Press::Toggle, toggle, panel.toggle),
         button(Press::Next, "⏭️", panel.next),
+        CreateButton::new(Press::Duck.id())
+            .label(if panel.duck { "Ducking: on" } else { "Ducking: off" })
+            .style(if panel.duck {
+                ButtonStyle::Success
+            } else {
+                ButtonStyle::Secondary
+            }),
     ])]
 }
 
@@ -450,7 +535,9 @@ async fn draw(ctx: &serenity::Context, music: &Music, guild: GuildId, fresh: boo
     let (panel, old, channel) = {
         let servers = music.servers();
         let Some(server) = servers.get(&guild) else { return };
-        let panel = server.queue.panel(server.track.is_some(), server.paused);
+        let panel = server
+            .queue
+            .panel(server.track.is_some(), server.paused, server.duck.is_some());
         (panel, server.panel, server.text)
     };
     let text = crate::mentions::fit_discord(&panel.text);
@@ -517,6 +604,7 @@ async fn on_button(ctx: &serenity::Context, music: &Arc<Music>, pressed: &sereni
         Press::Next => {
             skip(ctx, music, guild);
         }
+        Press::Duck => set_duck(ctx, music, guild, None).await,
     }
 }
 
