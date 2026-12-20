@@ -1,0 +1,471 @@
+//! Music in voice channels (#51): what a `/play` asks for, the queue, and which YouTube upload matches a song. The
+//! rules are here; `lookup` asks YouTube and Spotify, and `player` does the Discord side.
+//!
+//! Spotify doesn't let anyone stream its audio, so a Spotify link only says which songs to play: the sound always
+//! comes from YouTube.
+
+pub mod lookup;
+pub mod player;
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// The most songs one link adds.
+pub const MAX_PER_LINK: usize = 100;
+/// The most songs waiting in one server.
+pub const MAX_WAITING: usize = 200;
+/// How far an upload's length may be from the song's before it's probably another version (a live one, a remix).
+const CLOSE_SECS: u64 = 5;
+/// How many waiting songs `/queue` names.
+const SHOWN: usize = 10;
+
+/// What someone typed after `/play`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Request {
+    /// A YouTube video or YouTube Music song, by its ID.
+    Video(String),
+    /// A YouTube playlist or YouTube Music album, by its ID.
+    Playlist(String),
+    /// A Spotify song, album or playlist.
+    Spotify { kind: &'static str, id: String },
+    /// Anything else: words to search for.
+    Search(String),
+}
+
+/// Reads what was typed. Only IDs are taken out of a link, never the link itself, so nobody can make the bot fetch
+/// an address of their choosing. `Err` is the reply.
+pub fn parse(input: &str) -> Result<Request, String> {
+    let input = input.trim().trim_start_matches('<').trim_end_matches('>');
+    if input.is_empty() {
+        return Err("Give me a song name, or a YouTube Music or Spotify link.".into());
+    }
+    if let Some(rest) = input.strip_prefix("spotify:") {
+        let mut parts = rest.split(':');
+        return spotify(parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    }
+    if !input.starts_with("http://") && !input.starts_with("https://") {
+        return Ok(Request::Search(input.split_whitespace().collect::<Vec<_>>().join(" ")));
+    }
+    let url = reqwest::Url::parse(input).map_err(|_| "I can't read that link.".to_owned())?;
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    let mut path: Vec<&str> = url.path().split('/').filter(|p| !p.is_empty()).collect();
+    match host.as_str() {
+        "youtube.com" | "www.youtube.com" | "m.youtube.com" | "music.youtube.com" => {
+            let param = |name: &str| url.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned());
+            match path.first().copied() {
+                // A song opened from a playlist has both: they shared that song.
+                Some("watch") => video(&param("v").unwrap_or_default()),
+                Some("playlist") => {
+                    let id = param("list").unwrap_or_default();
+                    if is_id(&id, 2, 64) {
+                        Ok(Request::Playlist(id))
+                    } else {
+                        Err("That playlist link is missing its ID.".into())
+                    }
+                }
+                Some("shorts" | "live" | "embed") => video(path.get(1).copied().unwrap_or("")),
+                _ => Err("That YouTube link isn't a song or a playlist.".into()),
+            }
+        }
+        "youtu.be" => video(path.first().copied().unwrap_or("")),
+        "open.spotify.com" => {
+            // Links from other countries start with /intl-de/ and the like.
+            if path.first().is_some_and(|p| p.starts_with("intl-")) {
+                path.remove(0);
+            }
+            spotify(path.first().copied().unwrap_or(""), path.get(1).copied().unwrap_or(""))
+        }
+        "spotify.link" | "spotify.app.link" => Err(
+            "I can't open Spotify's short links. Open it, then copy the link that starts with open.spotify.com.".into(),
+        ),
+        _ => Err("I only know YouTube, YouTube Music and Spotify links.".into()),
+    }
+}
+
+fn is_id(id: &str, min: usize, max: usize) -> bool {
+    (min..=max).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn video(id: &str) -> Result<Request, String> {
+    if is_id(id, 11, 11) {
+        Ok(Request::Video(id.into()))
+    } else {
+        Err("That YouTube link isn't a song.".into())
+    }
+}
+
+fn spotify(kind: &str, id: &str) -> Result<Request, String> {
+    let kind = match kind {
+        "track" => "track",
+        "album" => "album",
+        "playlist" => "playlist",
+        _ => return Err("From Spotify I can play songs, albums and playlists.".into()),
+    };
+    if id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        Ok(Request::Spotify { kind, id: id.into() })
+    } else {
+        Err("That Spotify link is missing its ID.".into())
+    }
+}
+
+/// Where a song's sound comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// This YouTube video.
+    Video(String),
+    /// Whatever YouTube upload matches best, found when the song's turn comes.
+    Match,
+}
+
+/// One song in the queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Song {
+    pub title: String,
+    pub artist: Option<String>,
+    pub secs: Option<u64>,
+    pub source: Source,
+}
+
+impl Song {
+    /// What to search YouTube for.
+    pub fn search_text(&self) -> String {
+        match &self.artist {
+            Some(artist) => format!("{artist} - {}", self.title),
+            None => self.title.clone(),
+        }
+    }
+
+    /// How it's shown in Discord.
+    pub fn label(&self) -> String {
+        let name: String = self.search_text().chars().take(120).collect();
+        match self.secs {
+            Some(secs) => format!("**{}** ({})", plain(&name), length(secs)),
+            None => format!("**{}**", plain(&name)),
+        }
+    }
+}
+
+/// A search result.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hit {
+    pub id: String,
+    pub title: String,
+    pub secs: Option<u64>,
+}
+
+/// The upload to play for a song of this length: the first one about as long, or else the closest. YouTube's first
+/// answer is often a TV performance or a longer video version.
+pub fn best_match(hits: &[Hit], secs: Option<u64>) -> Option<&Hit> {
+    let Some(want) = secs else { return hits.first() };
+    let off = |hit: &Hit| hit.secs.map_or(u64::MAX, |s| s.abs_diff(want));
+    hits.iter()
+        .find(|hit| off(hit) <= CLOSE_SECS)
+        .or_else(|| hits.iter().min_by_key(|hit| off(hit)))
+}
+
+/// Text from outside, with Discord's formatting switched off.
+pub fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '\\' | '*' | '_' | '~' | '`' | '|' | '<' | '>' | '[' | ']' | '#') {
+            out.push('\\');
+        }
+        out.push(if c.is_whitespace() { ' ' } else { c });
+    }
+    out
+}
+
+/// `3:05`, or `1:02:03`.
+pub fn length(secs: u64) -> String {
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// Names one turn of one song, never used twice, so a late "it ended" about a skipped song can't skip the next one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ticket(u64);
+
+impl Ticket {
+    pub fn issue() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// One server's songs: the one playing (or being fetched) and those waiting.
+#[derive(Debug, Default)]
+pub struct Queue {
+    now: Option<(Ticket, Song)>,
+    waiting: VecDeque<Song>,
+}
+
+impl Queue {
+    /// Adds songs at the end and returns how many fitted.
+    pub fn add(&mut self, songs: Vec<Song>) -> usize {
+        let room = MAX_WAITING.saturating_sub(self.waiting.len());
+        let added = songs.len().min(room);
+        self.waiting.extend(songs.into_iter().take(added));
+        added
+    }
+
+    /// Starts the next song's turn, unless one still has it.
+    pub fn start(&mut self) -> Option<(Ticket, Song)> {
+        if self.now.is_some() {
+            return None;
+        }
+        let song = self.waiting.pop_front()?;
+        self.now = Some((Ticket::issue(), song));
+        self.now.clone()
+    }
+
+    pub fn now(&self) -> Option<&Song> {
+        self.now.as_ref().map(|(_, song)| song)
+    }
+
+    pub fn is_current(&self, ticket: Ticket) -> bool {
+        self.now.as_ref().is_some_and(|(t, _)| *t == ticket)
+    }
+
+    /// Ends this turn. `false` when it was already over.
+    pub fn finish(&mut self, ticket: Ticket) -> bool {
+        let current = self.is_current(ticket);
+        if current {
+            self.now = None;
+        }
+        current
+    }
+
+    /// Ends whatever is playing and returns it.
+    pub fn skip(&mut self) -> Option<Song> {
+        self.now.take().map(|(_, song)| song)
+    }
+
+    /// The song after this one.
+    pub fn upcoming(&self) -> Option<&Song> {
+        self.waiting.front()
+    }
+
+    pub fn clear_waiting(&mut self) {
+        self.waiting.clear();
+    }
+
+    /// What `/queue` answers.
+    pub fn describe(&self) -> String {
+        let Some(now) = self.now() else {
+            return "Nothing is playing. Start something with `/play`.".into();
+        };
+        let mut text = format!("Now: {}", now.label());
+        for (i, song) in self.waiting.iter().take(SHOWN).enumerate() {
+            text += &format!("\n{}. {}", i + 1, song.label());
+        }
+        if self.waiting.len() > SHOWN {
+            text += &format!("\n…and {} more", self.waiting.len() - SHOWN);
+        }
+        text
+    }
+}
+
+/// The reply to a `/play` that worked: the songs found, how many fitted, and the album's or playlist's name.
+pub fn added_text(songs: &[Song], added: usize, name: Option<&str>) -> String {
+    if added == 0 {
+        return format!("The queue is full ({MAX_WAITING} songs).");
+    }
+    if let (None, [song]) = (name, songs) {
+        return format!("Added {}", song.label());
+    }
+    let from = name.map(|n| format!(" from **{}**", plain(n))).unwrap_or_default();
+    let cut = if added < songs.len() {
+        format!(" (the queue is full at {MAX_WAITING})")
+    } else if added == MAX_PER_LINK {
+        format!(" (I take the first {MAX_PER_LINK} of a link)")
+    } else {
+        String::new()
+    };
+    format!("Added {added} song{}{from}{cut}", if added == 1 { "" } else { "s" })
+}
+
+/// Whether someone in voice channel `theirs` may control a bot in `bots`. `Ok` is the channel to play in.
+pub fn same_call<C: PartialEq + Copy>(theirs: Option<C>, bots: Option<C>) -> Result<C, &'static str> {
+    match (theirs, bots) {
+        (None, _) => Err("Join a voice channel first."),
+        (Some(theirs), Some(bots)) if theirs != bots => Err("I'm playing in another voice channel. Join me there."),
+        (Some(theirs), _) => Ok(theirs),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(title: &str) -> Song {
+        Song {
+            title: title.into(),
+            artist: None,
+            secs: None,
+            source: Source::Match,
+        }
+    }
+
+    fn hit(id: &str, secs: u64) -> Hit {
+        Hit {
+            id: id.into(),
+            title: id.into(),
+            secs: Some(secs),
+        }
+    }
+
+    #[test]
+    fn reads_youtube_links() {
+        let id = || Ok(Request::Video("dQw4w9WgXcQ".into()));
+        assert_eq!(parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), id());
+        assert_eq!(
+            parse("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDAMVMdQw4w9WgXcQ"),
+            id()
+        );
+        assert_eq!(parse(" <https://youtu.be/dQw4w9WgXcQ?si=abc> "), id());
+        assert_eq!(parse("https://youtube.com/shorts/dQw4w9WgXcQ"), id());
+        assert_eq!(
+            parse("https://music.youtube.com/playlist?list=OLAK5uy_abc-123"),
+            Ok(Request::Playlist("OLAK5uy_abc-123".into()))
+        );
+    }
+
+    #[test]
+    fn reads_spotify_links() {
+        let id = "4PTG3Z6ehGkBFwjybzWkR8";
+        let want = |kind| Ok(Request::Spotify { kind, id: id.into() });
+        assert_eq!(
+            parse(&format!("https://open.spotify.com/track/{id}?si=x")),
+            want("track")
+        );
+        assert_eq!(
+            parse(&format!("https://open.spotify.com/intl-de/album/{id}")),
+            want("album")
+        );
+        assert_eq!(parse(&format!("spotify:playlist:{id}")), want("playlist"));
+        assert!(parse(&format!("https://open.spotify.com/episode/{id}")).is_err());
+        assert!(
+            parse("https://spotify.link/abc")
+                .unwrap_err()
+                .contains("open.spotify.com")
+        );
+    }
+
+    #[test]
+    fn other_links_and_bad_ids_are_refused() {
+        for bad in [
+            "",
+            "http://10.0.0.1/",
+            "https://example.com/watch?v=dQw4w9WgXcQ",
+            "https://youtube.com.evil.test/watch?v=dQw4w9WgXcQ",
+            "https://www.youtube.com/watch?v=--exec%20rm",
+            "https://www.youtube.com/playlist?list=a%26b",
+            "https://www.youtube.com/@someone",
+            "https://open.spotify.com/track/../../x",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn anything_else_is_a_search() {
+        assert_eq!(
+            parse("  ashe   housewife "),
+            Ok(Request::Search("ashe housewife".into()))
+        );
+    }
+
+    #[test]
+    fn the_match_is_the_first_upload_of_the_right_length() {
+        // Real results for Ashe, "Stop The Wedding!" (198 s on Spotify): the first is a TV performance.
+        let hits = [hit("tv", 244), hit("video", 209), hit("lyrics", 201), hit("live", 215)];
+        assert_eq!(best_match(&hits, Some(198)).unwrap().id, "lyrics");
+        assert_eq!(best_match(&hits, Some(206)).unwrap().id, "video");
+        assert_eq!(
+            best_match(&hits, Some(500)).unwrap().id,
+            "tv",
+            "none close: the nearest"
+        );
+        assert_eq!(
+            best_match(&hits, None).unwrap().id,
+            "tv",
+            "length unknown: YouTube's first"
+        );
+        assert_eq!(best_match(&[], Some(1)), None);
+    }
+
+    #[test]
+    fn songs_play_in_order_one_at_a_time() {
+        let mut queue = Queue::default();
+        assert_eq!(queue.add(vec![song("a"), song("b")]), 2);
+        let (first, playing) = queue.start().unwrap();
+        assert_eq!(playing.title, "a");
+        assert_eq!(queue.start(), None, "a is still playing");
+        assert!(queue.finish(first));
+        assert_eq!(queue.start().unwrap().1.title, "b");
+    }
+
+    #[test]
+    fn a_skipped_songs_late_ending_changes_nothing() {
+        let mut queue = Queue::default();
+        queue.add(vec![song("a"), song("b")]);
+        let (old, _) = queue.start().unwrap();
+        assert_eq!(queue.skip().unwrap().title, "a");
+        queue.start().unwrap();
+        assert!(!queue.finish(old));
+        assert_eq!(queue.now().unwrap().title, "b");
+    }
+
+    #[test]
+    fn the_queue_has_a_limit() {
+        let mut queue = Queue::default();
+        queue.add(vec![song("x"); MAX_WAITING - 1]);
+        assert_eq!(queue.add(vec![song("y"); 3]), 1);
+        assert_eq!(queue.waiting.len(), MAX_WAITING);
+    }
+
+    #[test]
+    fn the_queue_names_ten_and_counts_the_rest() {
+        let mut queue = Queue::default();
+        assert!(queue.describe().contains("Nothing is playing"));
+        queue.add(vec![song("x"); 13]);
+        queue.start();
+        let text = queue.describe();
+        assert!(text.starts_with("Now: **x**"));
+        assert!(text.contains("\n10. ") && !text.contains("\n11. "));
+        assert!(text.ends_with("and 2 more"));
+    }
+
+    #[test]
+    fn labels_have_no_formatting_from_outside() {
+        let mut s = song("**hi** [x](http://y)");
+        s.artist = Some("A_B".into());
+        s.secs = Some(185);
+        assert_eq!(s.label(), r"**A\_B - \*\*hi\*\* \[x\](http://y)** (3:05)");
+        assert_eq!(length(3723), "1:02:03");
+    }
+
+    #[test]
+    fn the_reply_says_what_was_added() {
+        assert_eq!(added_text(&[song("a")], 1, None), "Added **a**");
+        assert_eq!(
+            added_text(&vec![song("a"); 18], 18, Some("Mix")),
+            "Added 18 songs from **Mix**"
+        );
+        assert!(added_text(&vec![song("a"); 100], 100, Some("Mix")).contains("the first 100"));
+        assert!(added_text(&vec![song("a"); 18], 4, Some("Mix")).contains("queue is full"));
+        assert!(added_text(&[song("a")], 0, None).contains("full"));
+    }
+
+    #[test]
+    fn only_people_in_the_call_control_it() {
+        assert!(same_call::<u64>(None, Some(1)).is_err());
+        assert!(same_call(Some(2), Some(1)).is_err());
+        assert_eq!(same_call(Some(1), Some(1)), Ok(1));
+        assert_eq!(same_call(Some(2), None), Ok(2));
+    }
+}

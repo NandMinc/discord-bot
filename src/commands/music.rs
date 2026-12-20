@@ -1,0 +1,125 @@
+//! `/play`, `/skip`, `/pause`, `/resume`, `/stop` and `/queue` (#51). The work is in `src/music/`.
+
+use poise::CreateReply;
+use poise::serenity_prelude as serenity;
+
+use crate::music::{self, player};
+use crate::{Context, Error};
+
+/// The server and the channel to play in, if this person is in the same call as the bot (or it's in none).
+async fn in_call(ctx: Context<'_>) -> Result<(serenity::GuildId, serenity::ChannelId), &'static str> {
+    let guild = ctx.guild_id().ok_or("This only works in a server.")?;
+    let discord = ctx.serenity_context();
+    let theirs = player::channel_of(discord, guild, ctx.author().id);
+    let channel = music::same_call(theirs, player::bots_channel(discord, guild).await)?;
+    Ok((guild, channel))
+}
+
+async fn reply(ctx: Context<'_>, text: &str, private: bool) -> Result<(), Error> {
+    let reply = CreateReply::default()
+        .content(crate::mentions::fit_discord(text))
+        .ephemeral(private)
+        .allowed_mentions(serenity::CreateAllowedMentions::new());
+    ctx.send(reply).await?;
+    Ok(())
+}
+
+/// Play a song in your voice channel: a name, or a YouTube Music or Spotify link
+#[poise::command(slash_command, guild_only, user_cooldown = 3)]
+pub async fn play(
+    ctx: Context<'_>,
+    #[description = "A song's name, or a link to a song, album or playlist"]
+    #[max_length = 300]
+    song: String,
+) -> Result<(), Error> {
+    let (guild, channel) = match in_call(ctx).await {
+        Ok(place) => place,
+        Err(why) => return reply(ctx, why, true).await,
+    };
+    let request = match music::parse(&song) {
+        Ok(request) => request,
+        Err(why) => return reply(ctx, &why, true).await,
+    };
+    // Looking it up can take longer than the 3 seconds Discord waits.
+    ctx.defer().await?;
+    let music = &ctx.data().music;
+    let text = match music.lookup.find(&request).await {
+        Err(why) => why,
+        Ok(found) => {
+            let name = found.name.as_deref();
+            player::add(
+                ctx.serenity_context(),
+                music,
+                guild,
+                channel,
+                ctx.channel_id(),
+                found.songs,
+                name,
+            )
+            .await
+        }
+    };
+    reply(ctx, &text, false).await
+}
+
+/// Skip the song that's playing
+#[poise::command(slash_command, guild_only)]
+pub async fn skip(ctx: Context<'_>) -> Result<(), Error> {
+    match in_call(ctx).await {
+        Err(why) => reply(ctx, why, true).await,
+        Ok((guild, _)) => match player::skip(ctx.serenity_context(), &ctx.data().music, guild) {
+            Some(song) => reply(ctx, &format!("Skipped {song}"), false).await,
+            None => reply(ctx, "Nothing is playing.", true).await,
+        },
+    }
+}
+
+async fn set_paused(ctx: Context<'_>, paused: bool) -> Result<(), Error> {
+    match in_call(ctx).await {
+        Err(why) => reply(ctx, why, true).await,
+        Ok((guild, _)) if ctx.data().music.set_paused(guild, paused) => {
+            let text = if paused {
+                "Paused. `/resume` goes on."
+            } else {
+                "Playing again."
+            };
+            reply(ctx, text, false).await
+        }
+        Ok(_) => reply(ctx, "Nothing is playing.", true).await,
+    }
+}
+
+/// Pause the music
+#[poise::command(slash_command, guild_only)]
+pub async fn pause(ctx: Context<'_>) -> Result<(), Error> {
+    set_paused(ctx, true).await
+}
+
+/// Go on after a pause
+#[poise::command(slash_command, guild_only)]
+pub async fn resume(ctx: Context<'_>) -> Result<(), Error> {
+    set_paused(ctx, false).await
+}
+
+/// Stop the music, empty the queue and leave the call
+#[poise::command(slash_command, guild_only)]
+pub async fn stop(ctx: Context<'_>) -> Result<(), Error> {
+    match in_call(ctx).await {
+        Err(why) => reply(ctx, why, true).await,
+        Ok((guild, _)) => {
+            if player::leave(ctx.serenity_context(), &ctx.data().music, guild).await {
+                reply(ctx, "Stopped.", false).await
+            } else {
+                reply(ctx, "Nothing is playing.", true).await
+            }
+        }
+    }
+}
+
+/// See what's playing and what comes next (only you see it)
+#[poise::command(slash_command, guild_only)]
+pub async fn queue(ctx: Context<'_>) -> Result<(), Error> {
+    let Some(guild) = ctx.guild_id() else { return Ok(()) };
+    let text = ctx.data().music.describe(guild);
+    reply(ctx, &text, true).await
+}

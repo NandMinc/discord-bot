@@ -25,6 +25,8 @@ What the bot does and how it's built. Update this in the same PR when a decision
   `xiangling` (#37). Only when that is the whole message (any case), never from a bot, each answer at most once every
   10 s per channel, and not in a roles channel. More pairs go in `REPLIES`.
 
+- `/play`, `/skip`, `/pause`, `/resume`, `/stop`, `/queue`: music in a voice channel (see Music below).
+
 ## Stack
 
 - **Rust**, stable, edition 2024 (`rust-version` 1.88 in `Cargo.toml`).
@@ -309,3 +311,34 @@ Tests never talk to the real Discord, and CI holds no token (CLAUDE.md). So:
 ## Open questions
 
 - Several characters to switch between (built in, or made by members and kept in storage, #7).
+
+## Music (#51)
+
+`/play` takes a song's name or a link (YouTube, YouTube Music, or Spotify: a song, album or playlist). The bot joins
+the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 19):
+
+- **The sound always comes from YouTube**, through the `yt-dlp` program. Spotify doesn't allow streaming its audio, so
+  a Spotify link only says which songs to play. Nathan knows this is against YouTube's terms, and that YouTube can
+  block the server's address or break it at any time.
+- **Nobody is signed in**, to either. Private playlists and age-restricted songs don't work. Please don't add an
+  account's cookies: they're the keys to a whole Google account, and YouTube may suspend it.
+- **Spotify links** are read from Spotify's public embed page, since its API needs a Premium owner.
+- **Which upload:** the first of five search results within 5 s of the song's length, or else the closest. YouTube's
+  first answer is often a TV performance.
+- **Links are never passed on.** `music::parse` takes only the ID out of a link, from a fixed list of sites, so nobody
+  can make the bot fetch some other address. `yt-dlp` runs without the bot's token and keys in its environment.
+- **Who controls it:** anyone in the same call. At most 100 songs a link and 200 waiting. The queue is in memory, so a
+  restart (every deploy) stops the music.
+- **It leaves** after 3 minutes with nothing to play, or 30 s with nobody listening. Three failures in a row empty the
+  queue.
+- **The next song is fetched while one plays**, not earlier, because YouTube's addresses expire. The first song takes
+  about 10 s: YouTube refuses a music video's sound (403) until an ad's length (5 s) after the lookup, and `yt-dlp`
+  says until when (`available_at`).
+- **songbird** does the voice part, including the end-to-end encryption Discord requires in calls (DAVE).
+- **The image** carries Python, `yt-dlp` and Deno (YouTube's page needs JavaScript run). The container needs about
+  512 MB and an in-memory `/tmp`. When `/play` starts failing for everything, raise the two versions in the
+  `Dockerfile`.
+
+**Next:** `/listen @friend`, to follow what someone is playing, from their Discord status. Spotify shows there by
+itself; YouTube Music needs something like PreMiD in the browser (not tried). It needs the Presence intent switched on
+in the developer portal first, or Discord refuses the connection.

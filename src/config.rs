@@ -13,6 +13,9 @@ pub const DEFAULT_DATABASE_PATH: &str = "bot.db";
 /// even with thinking off.
 pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
 
+/// The program that finds music on YouTube when `YTDLP` isn't set.
+pub const DEFAULT_YTDLP: &str = "yt-dlp";
+
 /// What the bot needs to start.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Config {
@@ -27,6 +30,9 @@ pub struct Config {
     pub database_path: String,
     /// Gemini, for `/chat`. `None` when `GEMINI_API_KEY` is unset: the bot still runs, and `/chat` says so.
     pub gemini: Option<GeminiConfig>,
+    /// The `yt-dlp` command, split at spaces (`YTDLP`, default `yt-dlp`): see `src/music/`. Without the program
+    /// the bot still runs, and `/play` says so.
+    pub ytdlp: Vec<String>,
 }
 
 /// Settings for Gemini's free tier.
@@ -82,6 +88,7 @@ impl fmt::Debug for Config {
             .field("health_port", &self.health_port)
             .field("database_path", &self.database_path)
             .field("gemini", &self.gemini)
+            .field("ytdlp", &self.ytdlp)
             .finish()
     }
 }
@@ -141,12 +148,14 @@ impl Config {
             },
         };
         let database_path = read("DATABASE_PATH").unwrap_or_else(|| DEFAULT_DATABASE_PATH.into());
+        let ytdlp = read("YTDLP").unwrap_or_else(|| DEFAULT_YTDLP.into());
         Ok(Self {
             token,
             dev_guild,
             health_port,
             database_path,
             gemini,
+            ytdlp: ytdlp.split_whitespace().map(str::to_owned).collect(),
         })
     }
 
@@ -179,8 +188,15 @@ mod tests {
                 gemini: None,
                 health_port: DEFAULT_HEALTH_PORT,
                 database_path: DEFAULT_DATABASE_PATH.into(),
+                ytdlp: vec!["yt-dlp".into()],
             }
         );
+    }
+
+    #[test]
+    fn the_ytdlp_command_may_have_arguments() {
+        let config = Config::from_vars(vars(&[("DISCORD_TOKEN", TOKEN), ("YTDLP", "python3 -m yt_dlp")])).unwrap();
+        assert_eq!(config.ytdlp, ["python3", "-m", "yt_dlp"]);
     }
 
     #[test]
@@ -227,6 +243,7 @@ mod tests {
                 gemini: None,
                 health_port: DEFAULT_HEALTH_PORT,
                 database_path: DEFAULT_DATABASE_PATH.into(),
+                ytdlp: vec![DEFAULT_YTDLP.into()],
             }
         );
     }
@@ -297,6 +314,7 @@ mod tests {
             dev_guild: Some(1),
             health_port: 8080,
             database_path: "bot.db".into(),
+            ytdlp: vec![DEFAULT_YTDLP.into()],
             gemini: Some(GeminiConfig {
                 api_key: "secret-key".into(),
                 model: "m".into(),
