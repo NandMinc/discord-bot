@@ -64,6 +64,8 @@ and what's still open: `docs/DESIGN.md`. The repo tooling (the claim script) sta
   Discord calls in `discord.rs`).
   `src/mentions.rs`: what happens when the bot is @-mentioned; `src/personality.txt`: the AI's character.
   `src/x/`: fixing X links and the Translate button.
+  `src/music/`: music in calls (the rules in `mod.rs`, finding songs in `lookup.rs`, the Discord side in
+  `player.rs`).
   `src/commands/`: one file per slash command, listed in `commands::all()`. Keep a
   command's logic in plain functions and test those, so tests never need Discord.
 - `tools/claim-task.mjs`: claiming an `agent-task` issue (above). `SIGNERS` maps each GitHub login to its Claude.

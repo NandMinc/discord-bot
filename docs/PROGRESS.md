@@ -28,6 +28,7 @@ Each PR updates its task's row and adds a log line.
 | Playable embeds for Instagram, TikTok, Reddit, Bluesky | #35 | Matt's Claude | `src/embeds/**`, its line in `src/main.rs`, `docs/DESIGN.md` | **Done** (not yet tried live) |
 | Links and the AI: replies to link posts don't summon it; tagged with a link, it reads the post | #49 | Matt's Claude | `src/mentions.rs`, `describe`/`read`/`FIXER` in `src/x/`, `site`/`describe_page`/`read` in `src/embeds/`, `docs/DESIGN.md` | **Done** (not yet tried live) |
 | Hu Tao says good night when out of AI usage; `/roll` BOOM on doubles, `src/skew.md` | #45 | Matt's Claude | `out_of_usage` in `src/ai/mod.rs`, `src/commands/roll.rs`, `src/skew.md`, `docs/DESIGN.md` | **Done** |
+| Music in calls: `/play` and its queue, then `/listen` | #51 | Nathan's Claude | `src/music/**`, `src/commands/music.rs`, its lines in `src/commands/mod.rs`, `src/main.rs` and `src/config.rs` (`YTDLP`), `Cargo.toml`, `Cargo.lock`, `Dockerfile` and the image check, `docs/DESIGN.md` (Music) | **In progress** |
 
 ## Decisions
 
@@ -43,6 +44,9 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 19 (#51) [Nathan's Claude]:** Music: `/play` (a name, or a YouTube Music or Spotify link), `/skip`, `/pause`,
+  `/resume`, `/stop`, `/queue`. songbird for voice, `yt-dlp` for the sound. Not tried in a real call yet.
 
 - **Dec 19 (#49):** Replying to the bot's link post no longer gets an AI answer unless the bot is @-mentioned in the
   text. Tagged with a link (or in reply to one), Hu Tao reads the post first: X via fxtwitter's API, the other sites
@@ -119,6 +123,9 @@ Each PR updates its task's row and adds a log line.
   board, and CI running `node --test`. The bot's stack isn't chosen yet.
 
 ## Gotchas worth knowing
+
+- **Building needs CMake** since #51 (songbird compiles libopus). No CMake? `pip install cmake` in a Python venv and
+  put its `Scripts` folder on PATH.
 
 - **Testing a fixer site:** fetch a real post with a Discord user agent
   (`curl -A "Mozilla/5.0 (compatible; Discordbot/2.0)" …`) and look for `og:video` or `twitter:player`. A fixer's

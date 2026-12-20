@@ -8,12 +8,16 @@ mod embeds;
 mod health;
 mod mentions;
 mod meow;
+mod music;
 mod purge;
 mod register;
 mod roles;
 mod x;
 
+use std::sync::Arc;
+
 use poise::serenity_prelude as serenity;
+use songbird::SerenityInit;
 
 use crate::ai::Ai;
 use crate::ai::gemini::Gemini;
@@ -32,6 +36,8 @@ pub struct Data {
     pub db: db::Db,
     /// Each person's wait between questions to the AI.
     pub cooldowns: mentions::Cooldowns,
+    /// Music in voice channels (`src/music/`).
+    pub music: Arc<music::player::Music>,
 }
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Context<'a> = poise::Context<'a, Data, Error>;
@@ -64,6 +70,8 @@ async fn main() {
         }
     };
 
+    let music = Arc::new(music::player::Music::new(config.ytdlp));
+
     let db = match db::Db::open(&config.database_path) {
         Ok(db) => db,
         Err(e) => {
@@ -94,6 +102,7 @@ async fn main() {
                     x::discord::on_event(framework, event).await;
                     embeds::discord::on_event(framework, event).await;
                     purge::discord::on_event(framework, event).await;
+                    music::player::on_event(framework, event).await;
                     if let serenity::FullEvent::Message { new_message } = event {
                         meow::on_message(framework.serenity_context, new_message, framework.user_data).await?;
                         mentions::on_message(framework.serenity_context, new_message, framework.user_data).await?;
@@ -116,6 +125,7 @@ async fn main() {
                     ai,
                     db,
                     cooldowns: Default::default(),
+                    music,
                 })
             })
         })
@@ -126,6 +136,7 @@ async fn main() {
     let intents = serenity::GatewayIntents::non_privileged() | serenity::GatewayIntents::MESSAGE_CONTENT;
     let client = serenity::ClientBuilder::new(&config.token, intents)
         .framework(framework)
+        .register_songbird()
         .await;
     let result = match client {
         Ok(mut client) => client.start().await,
