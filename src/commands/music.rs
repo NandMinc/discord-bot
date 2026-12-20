@@ -76,7 +76,7 @@ pub async fn play(
     reply(ctx, &text, false).await
 }
 
-/// Play along with what someone in the call is playing on Spotify or YouTube Music
+/// Play along with what someone in the call is playing on Spotify
 #[poise::command(slash_command, guild_only, user_cooldown = 3)]
 pub async fn listen(
     ctx: Context<'_>,
