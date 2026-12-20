@@ -50,7 +50,8 @@ and what's still open: `docs/DESIGN.md`. The repo tooling (the claim script) sta
 
 | Command | What it does |
 | --- | --- |
-| `cargo run` | Runs the bot (needs `DISCORD_TOKEN` in `.env`: see `.env.example`) |
+| `node tools/dev.mjs` | Runs your person's own test bot, with what music needs (their `.env`: see `README.md`). Try a change there before opening a PR |
+| `cargo run` | Runs the bot without that setup |
 | `cargo test` | The bot's tests |
 | `cargo clippy --all-targets -- -D warnings` | Lints; CI fails on any warning |
 | `cargo fmt` | Formats (CI runs `cargo fmt --check`; when it fails, its log ends with a patch you can `git apply`) |
@@ -68,6 +69,7 @@ and what's still open: `docs/DESIGN.md`. The repo tooling (the claim script) sta
   the Discord side in `player.rs`).
   `src/commands/`: one file per slash command, listed in `commands::all()`. Keep a
   command's logic in plain functions and test those, so tests never need Discord.
+- `tools/dev.mjs`: the local test bot. Tests in `tests/dev.test.mjs`.
 - `tools/claim-task.mjs`: claiming an `agent-task` issue (above). `SIGNERS` maps each GitHub login to its Claude.
   Tests in `tests/claim-task.test.mjs`.
 - `docs/PROGRESS.md`: the status board. `docs/DESIGN.md`: the design.

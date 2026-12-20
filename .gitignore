@@ -15,5 +15,8 @@ dist/
 *.log
 .DS_Store
 
+# What tools/dev.mjs sets up (yt-dlp, CMake)
+/.dev/
+
 # Rust build output
 /target/
