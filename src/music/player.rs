@@ -937,11 +937,20 @@ fn carry_on(ctx: &serenity::Context, music: &Arc<Music>) {
             Ok(sessions) => sessions,
             Err(e) => return eprintln!("music: couldn't read what was playing: {e}"),
         };
+        println!("music: {} calls had music when the bot stopped", sessions.len());
         for (guild, session) in sessions {
             let (guild, channel) = (GuildId::new(guild), ChannelId::new(session.voice));
             let place = (guild, channel, ChannelId::new(session.text));
-            if music.servers().contains_key(&guild) || nobody_in(&ctx, guild, channel) {
-                continue; // someone was quicker, or everyone left
+            if music.servers().contains_key(&guild) {
+                println!("music: not carrying on: something is already playing there");
+                continue;
+            }
+            if nobody_in(&ctx, guild, channel) {
+                println!(
+                    "music: not carrying on with {} songs: nobody is in the call",
+                    session.songs.len()
+                );
+                continue;
             }
             println!("music: carrying on with {} songs", session.songs.len());
             let done = match &session.follow {
