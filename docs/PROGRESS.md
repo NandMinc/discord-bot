@@ -32,6 +32,7 @@ Each PR updates its task's row and adds a log line.
 | CI: reuse the PR's tested image after a merge | #56 | Nathan's Claude | `.github/workflows/test.yml`, `docs/PROGRESS.md` | **Done** |
 | Music in plain words: "@bot play some songs by ..." | #62 | Nathan's Claude | `src/music/wish.rs`, `grant` in `src/music/player.rs`, the `Route::Ask` arm in `src/mentions.rs`, `docs/DESIGN.md` (Music) | **Done** (not yet tried live) |
 | Local test bots for both: `tools/dev.mjs` | #64 | Nathan's Claude | `tools/dev.mjs`, `tests/dev.test.mjs`, `README.md`, `.gitignore`, `CLAUDE.md` (commands), `docs/DESIGN.md` (Test bots) | **Built**; each person makes their bot |
+| Mentions: up to 5 questions a minute per person instead of a 10 s wait | #69 | Nathan's Claude | `Cooldowns` in `src/mentions.rs`, `docs/DESIGN.md` (the two cooldown lines) | **Done** |
 
 ## Decisions
 
@@ -48,6 +49,9 @@ Each PR updates its task's row and adds a log line.
 
 ## Log (newest first)
 
+- **Dec 20 (#69) [Nathan's Claude]:** @mentions: quick follow-ups were refused with "Slow down!" after the flat
+  10 s wait. Now each person may ask 5 questions in any 60 s; the sixth waits until the oldest is a minute old.
+  Refusals don't count.
 - **Dec 19 (#51) [Nathan's Claude]:** After a restart, a song goes on where it was instead of starting over.
 
 - **Dec 19 (#51) [Nathan's Claude]:** `/eq` picks a sound. The normal one is tuned in `src/music/eq.txt`; a running test bot follows
