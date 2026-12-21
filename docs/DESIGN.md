@@ -150,8 +150,8 @@ and vx/dd/ee/instagramez were down or gave no video. A better file would need In
   no more calls until then. A per-minute 429 or a 5xx says "busy, try again in a minute". A 429 that names neither
   says "out of usage for now" without blocking the day. `GEMINI_DAILY_LIMIT`, when set, stops the bot by itself
   first. Pacific midnight is computed with the US daylight-saving rules (`src/ai/quota.rs`), no time-zone database.
-- **Abuse:** a 10-second cooldown per user; a reply can ping only the asker, so a model reply can't ping anyone
-  else; the reply fits Discord's 2,000 characters. A question can be as long as a Discord message.
+- **Abuse:** up to 5 questions per person in any 60 seconds (#69); a reply can ping only the asker, so a model
+  reply can't ping anyone else; the reply fits Discord's 2,000 characters. A question can be as long as a Discord message.
 - **Shape:** `ai::Model` is the one thing that calls out; `Ai::ask` holds the quota logic. Tests use a fake `Model`.
 
 ## Hosting
@@ -187,8 +187,10 @@ Runs on Nathan's TrueNAS home server as a container, deployed like Honed and Dai
   Google may use them: server members should know.
 - **The personality** is `src/personality.txt`, plain text built into the bot (`include_str!`): edit it and rebuild.
   It must keep the "under 1,500 characters" rule (a test checks).
-- **Cooldown:** 10 s per person, by hand (poise's covers commands only). The bot replies to the message and may ping
-  the asker, but no one else.
+- **Cooldown:** up to 5 questions per person in any 60 seconds, by hand (poise's covers commands only). Quick
+  follow-ups are normal, so only a sixth question inside the minute gets "Slow down!", with the wait until the
+  oldest of the five is a minute old; a refused question isn't counted (#69, replaced a flat 10 s wait). The bot replies to the message and may
+  ping the asker, but no one else.
 
 ## Summaries (#11)
 

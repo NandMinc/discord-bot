@@ -12,7 +12,7 @@
 //! Every mention comes through `route`, so other features that start with a mention plug in here: `purge` is
 //! reserved for #10. The logic is plain functions over text and times, tested without Discord.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
 use chrono::{DateTime, Duration, Utc};
@@ -28,8 +28,11 @@ pub const PERSONALITY: &str = include_str!("personality.txt");
 /// Discord's limit for a message.
 const DISCORD_LIMIT: usize = 2000;
 
-/// How long one person waits between questions, so no one uses up everyone's daily quota.
-pub const COOLDOWN_SECONDS: i64 = 10;
+/// How many questions one person may ask within `BURST_WINDOW_SECONDS`, so no one uses up everyone's daily quota.
+/// Generous on purpose: quick follow-ups are normal, and only someone asking over and over gets "Slow down!" (#69).
+pub const BURST_QUESTIONS: usize = 5;
+/// The window `BURST_QUESTIONS` counts over.
+pub const BURST_WINDOW_SECONDS: i64 = 60;
 
 /// What a mention asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -253,24 +256,28 @@ pub fn line(message: &serenity::Message, bot_id: serenity::UserId) -> Line {
     }
 }
 
-/// When each person last asked.
+/// When each person asked their recent questions (at most `BURST_QUESTIONS` kept each).
 #[derive(Debug, Default)]
 pub struct Cooldowns {
-    last: Mutex<HashMap<u64, DateTime<Utc>>>,
+    asked: Mutex<HashMap<u64, VecDeque<DateTime<Utc>>>>,
 }
 
 impl Cooldowns {
-    /// Lets `user` ask now and starts their cooldown, or returns how many whole seconds they still have to wait.
+    /// Lets `user` ask now and counts the question, or returns how many whole seconds until they may ask again.
+    /// A refused question isn't counted.
     pub fn take(&self, user: u64, now: DateTime<Utc>) -> Result<(), i64> {
-        let mut last = self.last.lock().expect("cooldown lock");
-        if let Some(previous) = last.get(&user) {
-            let ready_at = *previous + Duration::seconds(COOLDOWN_SECONDS);
-            if now < ready_at {
-                // Rounded up, so "wait 0 seconds" never shows.
-                return Err(((ready_at - now).num_milliseconds() + 999) / 1000);
-            }
+        let window = Duration::seconds(BURST_WINDOW_SECONDS);
+        let mut asked = self.asked.lock().expect("cooldown lock");
+        let times = asked.entry(user).or_default();
+        while times.front().is_some_and(|&at| now - at >= window) {
+            times.pop_front();
         }
-        last.insert(user, now);
+        if times.len() >= BURST_QUESTIONS {
+            let ready_at = times[0] + window;
+            // Rounded up, so "wait 0 seconds" never shows.
+            return Err(((ready_at - now).num_milliseconds() + 999) / 1000);
+        }
+        times.push_back(now);
         Ok(())
     }
 }
@@ -507,28 +514,51 @@ mod tests {
         );
     }
 
+    /// `cooldowns` after `user` asked at each of `times` (seconds past 20:00), all allowed.
+    fn asked_at(cooldowns: &Cooldowns, user: u64, times: &[u32]) {
+        for t in times {
+            assert_eq!(cooldowns.take(user, at(*t)), Ok(()), "question at {t} s");
+        }
+    }
+
+    fn at(seconds: u32) -> DateTime<Utc> {
+        utc("2026-12-16T20:00:00Z") + Duration::seconds(seconds.into())
+    }
+
     #[test]
-    fn each_person_waits_10_seconds_between_questions() {
+    fn quick_follow_ups_are_answered() {
         let cooldowns = Cooldowns::default();
-        assert_eq!(cooldowns.take(1, utc("2026-12-16T20:00:00Z")), Ok(()));
-        assert_eq!(cooldowns.take(1, utc("2026-12-16T20:00:03Z")), Err(7));
-        assert_eq!(cooldowns.take(1, utc("2026-12-16T20:00:09.500Z")), Err(1));
-        assert_eq!(cooldowns.take(1, utc("2026-12-16T20:00:10Z")), Ok(()));
+        asked_at(&cooldowns, 1, &[0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_sixth_question_within_a_minute_waits_for_the_oldest_to_age_out() {
+        let cooldowns = Cooldowns::default();
+        asked_at(&cooldowns, 1, &[0, 10, 20, 30, 40]);
+        assert_eq!(cooldowns.take(1, at(45)), Err(15));
+        assert_eq!(cooldowns.take(1, utc("2026-12-16T20:00:59.500Z")), Err(1));
+        assert_eq!(cooldowns.take(1, at(60)), Ok(()));
+        // Now the oldest is the one at 10 s.
+        assert_eq!(cooldowns.take(1, at(61)), Err(9));
     }
 
     #[test]
     fn cooldowns_are_per_person() {
         let cooldowns = Cooldowns::default();
-        assert_eq!(cooldowns.take(1, utc("2026-12-16T20:00:00Z")), Ok(()));
-        assert_eq!(cooldowns.take(2, utc("2026-12-16T20:00:01Z")), Ok(()));
+        asked_at(&cooldowns, 1, &[0, 0, 0, 0, 0]);
+        assert!(cooldowns.take(1, at(1)).is_err());
+        assert_eq!(cooldowns.take(2, at(1)), Ok(()));
     }
 
     #[test]
-    fn a_refused_question_does_not_restart_the_wait() {
+    fn a_refused_question_is_not_counted() {
         let cooldowns = Cooldowns::default();
-        cooldowns.take(1, utc("2026-12-16T20:00:00Z")).unwrap();
-        assert!(cooldowns.take(1, utc("2026-12-16T20:00:05Z")).is_err());
-        assert_eq!(cooldowns.take(1, utc("2026-12-16T20:00:10Z")), Ok(()));
+        asked_at(&cooldowns, 1, &[0, 1, 2, 3, 4]);
+        for t in 5..60 {
+            assert!(cooldowns.take(1, at(t)).is_err());
+        }
+        // Had the refusals counted, the window would still be full.
+        asked_at(&cooldowns, 1, &[60, 61, 62, 63, 64]);
     }
 
     #[test]
