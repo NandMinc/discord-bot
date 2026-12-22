@@ -55,7 +55,8 @@ Each PR updates its task's row and adds a log line.
 
 ## Log (newest first)
 
-- **Dec 21 (#78) [Nathan's Claude]:** `/summarize since:5pm` works, read as BC time.
+- **Dec 21 (#78) [Nathan's Claude]:** `/summarize since:5pm` works, read as BC time. Without `since` it starts at your own
+  last message.
 
 - **Dec 21 (#77) [Nathan's Claude]:** "whitelist me, I'm Steve_99": Hu Tao sends pacificfish.ca's whitelist request and gives the
   server's address. A test bot sends real requests too.

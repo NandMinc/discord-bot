@@ -258,10 +258,12 @@ never creepy, and there's no command and no "noted" message.
 
 `src/commands/summarize.rs`:
 
-- **How far back:** `since` takes amounts like `30m`, `2h`, `1d` or `1h30m` (default 2 h), or a time (#78): `5pm`,
+- **How far back:** `since` takes amounts like `30m`, `2h`, `1d` or `1h30m` or a time (#78): `5pm`,
   `5:30 pm`, `17:00`, `noon`, `yesterday 5pm`. Times are BC time (UTC-7 all year since 2026), since Discord doesn't tell a bot
   where someone is, and mean the last time the clock said that. The heading shows the start in the reader's own zone.
   At most **48 h and 250 messages**, the newest (Nathan's limits): the reply says when it was cut.
+- **Without `since`** it covers what was said after the asker's own last message in the channel. If that's over 48 h or 250
+  messages ago (or they never wrote here), it's the last 2 h.
 - **Only the asker sees it** (ephemeral), and it pings no one. A 30 s cooldown per person.
 - **It reads history in pages of 100** until it has passed the window's start, has 250, or the channel ends: at most
   3 Discord calls, then one Gemini request (the transcript: oldest first, `[name]: text`, each cut to 500

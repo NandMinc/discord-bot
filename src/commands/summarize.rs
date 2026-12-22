@@ -14,8 +14,8 @@ use crate::{Context, Error};
 pub const MAX_HOURS: i64 = 48;
 /// The most messages a summary covers (the newest ones).
 pub const MAX_MESSAGES: usize = 250;
-/// How far back when `since` is left out.
-const DEFAULT_SINCE: &str = "2h";
+/// How far back when `since` is left out and the asker's last message is too long ago to start from ([`catch_up`]).
+const DEFAULT_SPAN: Duration = Duration::hours(2);
 /// Discord returns at most 100 messages a call.
 const PAGE: u8 = 100;
 /// Each message is cut to this many characters, so one long paste can't crowd out the rest.
@@ -168,6 +168,13 @@ pub fn select(lines: &[Line], since: DateTime<Utc>) -> Vec<Line> {
         .collect()
 }
 
+/// What was said after the asker's own last message, from `lines` (newest first; `mine`: where that message is). `None` if
+/// that message is out of a summary's reach.
+pub fn catch_up(lines: &[Line], mine: Option<usize>, now: DateTime<Utc>) -> Option<Vec<Line>> {
+    let mine = mine.filter(|&i| i <= MAX_MESSAGES && lines[i].at >= now - Duration::hours(MAX_HOURS))?;
+    Some(lines[..mine].to_vec())
+}
+
 /// The transcript the model reads: oldest first, one message a line, empty ones skipped, long ones cut.
 pub fn transcript(selected: &[Line]) -> String {
     selected
@@ -182,17 +189,12 @@ pub fn transcript(selected: &[Line]) -> String {
         .join("\n")
 }
 
-/// The heading above the summary: what it covers. `clock`: when it starts, if they asked by the clock. Discord shows that
-/// in each reader's own time zone.
-pub fn heading(span: Duration, clock: Option<DateTime<Utc>>, capped_time: bool, count: usize) -> String {
+/// The heading above the summary: what it covers (`covered`, or the most messages there can be).
+pub fn heading(covered: &str, capped_time: bool, count: usize) -> String {
     let what = if count >= MAX_MESSAGES {
         format!("the last {MAX_MESSAGES} messages")
     } else {
-        format!(
-            "{} ({count} message{})",
-            covered(span, clock),
-            if count == 1 { "" } else { "s" }
-        )
+        format!("{covered} ({count} message{})", if count == 1 { "" } else { "s" })
     };
     let note = if capped_time {
         " (summaries reach back 48 h at most)"
@@ -202,7 +204,8 @@ pub fn heading(span: Duration, clock: Option<DateTime<Utc>>, capped_time: bool, 
     format!("**Summary of {what}**{note}")
 }
 
-/// "the last 2 h", or "everything since 5:00 PM".
+/// "the last 2 h", or "everything since 5:00 PM" if they asked by the clock (`clock`: when it starts). Discord shows that
+/// in each reader's own time zone.
 fn covered(span: Duration, clock: Option<DateTime<Utc>>) -> String {
     match clock {
         Some(start) => format!("everything since <t:{}:t>", start.timestamp()),
@@ -214,12 +217,13 @@ fn covered(span: Duration, clock: Option<DateTime<Utc>>) -> String {
 #[poise::command(slash_command, user_cooldown = 30)]
 pub async fn summarize(
     ctx: Context<'_>,
-    #[description = "How far back (30m, 2h, 1d) or since when (5pm, yesterday 5pm). At most 48h, default 2h"]
+    #[description = "How far back (30m, 2h, 1d) or since when (5pm, yesterday 5pm). Default: your last message"]
     #[max_length = 30]
     since: Option<String>,
 ) -> Result<(), Error> {
     let now = Utc::now();
-    let text = match parse_since(since.as_deref().unwrap_or(DEFAULT_SINCE), now) {
+    let asked = since.as_deref().map(|since| parse_since(since, now)).transpose();
+    let text = match asked {
         Err(why) => why,
         Ok(asked) => {
             // Reading history and asking Gemini can take longer than the 3 seconds Discord waits.
@@ -235,14 +239,21 @@ pub async fn summarize(
     Ok(())
 }
 
-/// Reads the channel's history back to the window's start and returns the summary, or why there isn't one.
-async fn summarize_channel(ctx: Context<'_>, asked: Since, now: DateTime<Utc>) -> String {
+/// Reads the channel's history back to the window's start (without `asked`, back to the asker's own last message) and returns the summary, or why there isn't one.
+async fn summarize_channel(ctx: Context<'_>, asked: Option<Since>, now: DateTime<Utc>) -> String {
     let Some(ai) = &ctx.data().ai else {
         return "AI isn't set up on this bot: it needs a GEMINI_API_KEY (see .env.example).".into();
     };
-    let (span, capped_time) = window(asked.span);
+    let (span, capped_time) = window(asked.map_or(DEFAULT_SPAN, |asked| asked.span));
     let since = now - span;
-    let clock = (asked.clock && !capped_time).then_some(since);
+    let clock = (asked.is_some_and(|asked| asked.clock) && !capped_time).then_some(since);
+    // How far to read: their last message may be anywhere within reach.
+    let read_to = if asked.is_some() {
+        since
+    } else {
+        now - Duration::hours(MAX_HOURS)
+    };
+    let mut mine = None;
     let bot_id = ctx.serenity_context().cache.current_user().id;
 
     let mut lines: Vec<Line> = Vec::new();
@@ -261,13 +272,30 @@ async fn summarize_channel(ctx: Context<'_>, asked: Since, now: DateTime<Utc>) -
         };
         before = batch.last().map(|m| m.id);
         let full = batch.len() == usize::from(PAGE);
+        if asked.is_none() && mine.is_none() {
+            let author = ctx.author().id;
+            mine = batch
+                .iter()
+                .position(|m| m.author.id == author)
+                .map(|i| lines.len() + i);
+        }
         lines.extend(batch.iter().map(|m| mentions::line(m, bot_id)));
-        if !need_more(&lines, full, since) {
+        if mine.is_some() || !need_more(&lines, full, read_to) {
             break;
         }
     }
 
-    let selected = select(&lines, since);
+    let (selected, covered) = match catch_up(&lines, mine, now) {
+        Some(missed) if missed.is_empty() => {
+            return "Nothing was said here since your last message. To go further back, say how far, like `2h` or `5pm`."
+                .into();
+        }
+        Some(missed) => {
+            let last = lines[missed.len()].at.timestamp();
+            (missed, format!("everything since your last message, <t:{last}:R>"))
+        }
+        None => (select(&lines, since), covered(span, clock)),
+    };
     if selected.is_empty() {
         return match clock {
             Some(start) => format!("Nothing was said here since <t:{}:t>.", start.timestamp()),
@@ -275,7 +303,7 @@ async fn summarize_channel(ctx: Context<'_>, asked: Since, now: DateTime<Utc>) -
         };
     }
     match ai.try_ask(SUMMARIZE_INSTRUCTIONS, &transcript(&selected), now).await {
-        Ok(summary) => format!("{}\n{summary}", heading(span, clock, capped_time, selected.len())),
+        Ok(summary) => format!("{}\n{summary}", heading(&covered, capped_time, selected.len())),
         Err(why) => why,
     }
 }
@@ -415,29 +443,54 @@ mod tests {
     }
 
     #[test]
+    fn a_summary_can_start_at_the_askers_last_message() {
+        let now = utc(NOW);
+        let lines = [
+            said("A", "new", 5),
+            said("B", "newer", 130),
+            said("Me", "bye", 200),
+            said("C", "old", 201),
+        ];
+        let missed = |mine| catch_up(&lines, mine, now).map(|l| l.into_iter().map(|l| l.text).collect::<Vec<_>>());
+        assert_eq!(
+            missed(Some(2)).unwrap(),
+            ["new", "newer"],
+            "not their own, nor what came before"
+        );
+        assert_eq!(missed(Some(0)).unwrap(), [""; 0]);
+        assert_eq!(missed(None), None);
+        let at = |minutes| [said("A", "new", 5), said("Me", "bye", minutes)];
+        assert!(catch_up(&at(48 * 60), Some(1), now).is_some());
+        assert!(catch_up(&at(48 * 60 + 1), Some(1), now).is_none(), "over 48 hours ago");
+        let many: Vec<Line> = (0..300).map(|_| said("A", "x", 1)).collect();
+        assert_eq!(catch_up(&many, Some(250), now).unwrap().len(), MAX_MESSAGES);
+        assert!(catch_up(&many, Some(251), now).is_none(), "over 250 messages ago");
+    }
+
+    #[test]
     fn the_heading_says_what_it_covers() {
         let start = utc(NOW);
         assert_eq!(
-            heading(Duration::hours(2), Some(start), false, 87),
+            heading(&covered(Duration::hours(2), Some(start)), false, 87),
             format!(
                 "**Summary of everything since <t:{}:t> (87 messages)**",
                 start.timestamp()
             )
         );
         assert_eq!(
-            heading(Duration::hours(2), None, false, 87),
+            heading(&covered(Duration::hours(2), None), false, 87),
             "**Summary of the last 2 h (87 messages)**"
         );
         assert_eq!(
-            heading(Duration::minutes(30), None, false, 1),
+            heading(&covered(Duration::minutes(30), None), false, 1),
             "**Summary of the last 30 min (1 message)**"
         );
         assert_eq!(
-            heading(Duration::hours(48), None, false, 250),
+            heading(&covered(Duration::hours(48), None), false, 250),
             "**Summary of the last 250 messages**"
         );
         assert_eq!(
-            heading(Duration::hours(48), None, true, 12),
+            heading(&covered(Duration::hours(48), None), true, 12),
             "**Summary of the last 48 h (12 messages)** (summaries reach back 48 h at most)"
         );
     }
