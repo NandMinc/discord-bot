@@ -44,6 +44,8 @@ pub struct Msg {
     /// The author's picture, for the copy.
     pub avatar: String,
     pub text: String,
+    /// The people it mentions, as (ID, name).
+    pub mentions: Vec<(u64, String)>,
     pub attachments: Vec<File>,
     pub embeds: Vec<serenity::Embed>,
     /// Sticker names: a webhook can't send stickers, so the copy names them.
@@ -248,15 +250,42 @@ pub fn delete_plan(messages: &[(u64, DateTime<Utc>)], now: DateTime<Utc>) -> (Ve
     (bulk, old.iter().map(|(id, _)| *id).collect())
 }
 
-/// The thread's name: what the tangent started with (Discord allows 100 characters).
+/// The thread's name: what the tangent started with (Discord allows 100 characters). A name is plain text, so mentions
+/// become names, a custom emoji its `:name:`, and other tags (`<#channel>`, `<@&role>`, `<t:time>`) go.
 pub fn thread_name(first: &Msg) -> String {
-    let text = first.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = without_tags(&crate::mentions::names_for_mentions(&first.text, &first.mentions));
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let text = if text.is_empty() {
         format!("from {}", first.author)
     } else {
         text
     };
     shorten(&format!("Moved: {text}"), 100)
+}
+
+/// Takes Discord's `<...>` tags out of a text, keeping custom emoji as `:name:`. Links in `<>` and lone `<` stay.
+fn without_tags(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let tag = rest.find('>').map(|end| &rest[1..end]);
+        let emoji = tag.and_then(|t| t.strip_prefix("a:").or(t.strip_prefix(':'))?.split_once(':'));
+        if let Some((name, _)) = emoji {
+            out.push_str(&format!(":{name}:"));
+        }
+        let is_tag = tag.is_some_and(|t| ["@", "#", "t:"].iter().any(|start| t.starts_with(start)));
+        let skip = match tag {
+            Some(tag) if is_tag || emoji.is_some() => tag.len() + 2,
+            _ => {
+                out.push('<');
+                1
+            }
+        };
+        rest = &rest[skip..];
+    }
+    out + rest
 }
 
 /// A webhook's name must be 1–80 characters without "discord" or "clyde" (Discord refuses those), so a zero-width
@@ -419,6 +448,7 @@ mod tests {
             author: "Matt".into(),
             avatar: String::new(),
             text: format!("message {id}"),
+            mentions: vec![],
             attachments: vec![],
             embeds: vec![],
             stickers: vec![],
@@ -570,6 +600,14 @@ mod tests {
         assert_eq!(thread_name(&first).chars().count(), 100);
         first.text = "  where  should\nwe eat ".into();
         assert_eq!(thread_name(&first), "Moved: where should we eat");
+        first.text = "<@7> look <a:party:12> in <#3> at <https://a.b> <3 <@&9>".into();
+        first.mentions = vec![(7, "Hu Tao".into())];
+        assert_eq!(
+            thread_name(&first),
+            "Moved: @Hu Tao look :party: in at <https://a.b> <3"
+        );
+        first.text = "<@&9>".into();
+        assert_eq!(thread_name(&first), "Moved: from Matt", "nothing left but a role");
         first.text.clear();
         assert_eq!(thread_name(&first), "Moved: from Matt");
     }

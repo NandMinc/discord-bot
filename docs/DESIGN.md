@@ -259,7 +259,8 @@ message and everything after it move into a new public thread.
   bigger one is named instead), bots' embeds are kept, people's link previews come back from the links. Times,
   reactions and reply links are lost. **Copying stops at the first failure and then nothing is deleted.** Once all
   are copied, messages under 14 days old are bulk-deleted, older ones one by one, and the `@bot purge` goes too.
-  The channel gets a "Moved N messages to #thread" line.
+  The channel gets no message about it: Discord's own "started a thread" line is enough (#75). The thread is named
+  after the first message, with names instead of mentions.
 - **The bot needs** Manage Messages, Manage Webhooks, Create Public Threads, Send Messages in Threads and Read
   Message History. It doesn't work inside a thread.
 

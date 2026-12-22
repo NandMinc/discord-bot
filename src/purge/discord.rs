@@ -42,6 +42,11 @@ fn to_msg(message: &serenity::Message, names: &HashMap<u64, (String, String)>) -
         author,
         avatar,
         text: message.content.clone(),
+        mentions: message
+            .mentions
+            .iter()
+            .map(|user| (user.id.get(), user.display_name().to_owned()))
+            .collect(),
         attachments: message
             .attachments
             .iter()
@@ -309,13 +314,8 @@ async fn purge(ctx: &serenity::Context, session: &Session, caller: &str) -> Stri
     let extra = [(session.command, session.created)];
     let outcome = super::run(&api, session.picked(), &extra, Utc::now()).await;
     webhook.delete(&ctx.http).await.ok();
-    if let Outcome::Moved { thread, count } = &outcome {
-        let pointer = format!("Moved {} to <#{thread}>.", super::messages(*count));
-        channel
-            .send_message(&ctx.http, CreateMessage::new().content(pointer))
-            .await
-            .ok();
-    } else {
+    // Nothing in the channel when it worked: Discord's own "started a thread" line already says it (#75).
+    if !matches!(outcome, Outcome::Moved { .. }) {
         eprintln!("purge: {outcome:?}");
     }
     super::outcome_text(&outcome)

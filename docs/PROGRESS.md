@@ -35,6 +35,7 @@ Each PR updates its task's row and adds a log line.
 | Mentions: up to 5 questions a minute per person instead of a 10 s wait | #69 | Nathan's Claude | `Cooldowns` in `src/mentions.rs`, `docs/DESIGN.md` (the two cooldown lines) | **Done** |
 | Memory: the AI remembers people and the server | #71 | Nathan's Claude | `src/memory/**`, the `Route::Ask` arm and `answer_in_server` in `src/mentions.rs`, migration 5 in `src/db/mod.rs`, its line in `src/main.rs`, `docs/DESIGN.md` (Memory) | **Done** |
 | The AI sees pictures it's pinged with | #73 | Nathan's Claude | `src/pictures.rs`, `Model::generate` in `src/ai/`, the `Route::Ask` arm in `src/mentions.rs`, `docs/DESIGN.md` (Pictures) | **Built**; waits for more features, then merged together |
+| Purge: no message afterwards, names in the thread's title | #75 | Nathan's Claude | `src/purge/**`, `docs/DESIGN.md` (Purge) | **Built**; merged with #73 |
 
 ## Decisions
 
@@ -50,6 +51,9 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 21 (#75) [Nathan's Claude]:** Purge works in a real server (Nathan's test server). It no longer posts "Moved N messages", and
+  the thread's title has names, not `<@123>`.
 
 - **Dec 21 (#73) [Nathan's Claude]:** Pinged with pictures, the AI sees them. `Model::generate` takes pictures too.
 
