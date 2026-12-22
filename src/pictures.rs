@@ -5,6 +5,7 @@
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use poise::serenity_prelude as serenity;
 use serenity::futures::future::join_all;
 
@@ -58,6 +59,68 @@ pub fn about(own: Vec<String>, replied: Vec<String>, before: impl FnOnce() -> Ve
     }
     all.truncate(MAX_PICTURES);
     all
+}
+
+/// Whether a question talks about a picture.
+pub fn names_picture(question: &str) -> bool {
+    const WORDS: [&str; 9] = [
+        "image",
+        "picture",
+        "pic",
+        "photo",
+        "screenshot",
+        "meme",
+        "drawing",
+        "gif",
+        "img",
+    ];
+    let question = question.to_lowercase();
+    question
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| WORDS.contains(&w) || w.strip_suffix('s').is_some_and(|w| WORDS.contains(&w)))
+}
+
+/// A message in the recent chat, as far as pictures go.
+pub struct Earlier {
+    pub author: u64,
+    pub at: DateTime<Utc>,
+    pub links: Vec<String>,
+}
+
+/// The pictures a question without any is likely about: the latest in the chat (`recent`, newest first, at most an hour
+/// old) if it talks about a picture, or those the asker posted right before it ("what's this?").
+pub fn earlier(question: &str, asker: u64, now: DateTime<Utc>, recent: Vec<Earlier>) -> Vec<String> {
+    let age = |m: &Earlier| (now - m.at).num_minutes();
+    let just_posted = recent.first().is_some_and(|m| m.author == asker && age(m) < 2);
+    let mut links = if names_picture(question) {
+        let latest = recent
+            .into_iter()
+            .take_while(|m| age(m) < 60)
+            .find(|m| !m.links.is_empty());
+        latest.map(|m| m.links).unwrap_or_default()
+    } else if just_posted {
+        recent.into_iter().next().map(|m| m.links).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    links.truncate(MAX_PICTURES);
+    links
+}
+
+/// `prompt` with a line about where a picture came from when they didn't send one with the question: from [`earlier`]
+/// (`found`), or nowhere.
+pub fn with_earlier(prompt: String, found: bool) -> String {
+    if found {
+        format!(
+            "{prompt}\n\n(They didn't send that with this message: it's the latest one posted in the channel, most likely \
+             the one they mean. If the last message isn't about a picture at all, don't bring it up.)"
+        )
+    } else {
+        format!(
+            "{prompt}\n\n(No picture came with this. If they're asking you to look at one, say plainly that you can't see \
+             it and that they should reply to it and ping you. Never play it off as blurry, small or far away.)"
+        )
+    }
 }
 
 /// Whose profile picture a question is about.
@@ -250,6 +313,33 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_posted_just_before_counts() {
+        let now: DateTime<Utc> = "2026-03-02T12:00:00Z".parse().unwrap();
+        let message = |author: u64, minutes: i64, link: &str| Earlier {
+            author,
+            at: now - chrono::Duration::minutes(minutes),
+            links: if link.is_empty() { vec![] } else { vec![link.to_owned()] },
+        };
+        let see = |question: &str, recent: Vec<Earlier>| earlier(question, 1, now, recent);
+        let chat = || vec![message(2, 1, ""), message(2, 5, "new"), message(1, 9, "old")];
+        assert_eq!(see("what does that image say?", chat()), ["new"]);
+        assert_eq!(see("thoughts on those PICS", chat()), ["new"]);
+        assert!(see("how are you?", chat()).is_empty(), "nobody asked about it");
+        assert!(see("what's in the picture", vec![message(2, 61, "ages ago")]).is_empty());
+        // Their own, a moment ago: no need to say "picture".
+        assert_eq!(see("what's this?", vec![message(1, 1, "mine")]), ["mine"]);
+        assert!(see("what's this?", vec![message(1, 3, "mine")]).is_empty());
+        assert!(see("what's this?", vec![message(2, 1, "theirs")]).is_empty());
+    }
+
+    #[test]
+    fn she_says_when_theres_no_picture() {
+        assert!(with_earlier("q".into(), false).contains("can't see it"));
+        assert!(with_earlier("q".into(), true).contains("latest one posted"));
+        assert!(names_picture("this image?") && !names_picture("imagine that"));
+    }
+
+    #[test]
     fn a_question_says_whose_profile_picture() {
         use Whose::*;
         let whose = |question: &str| profile_pictures(question, false);
@@ -314,6 +404,15 @@ mod tests {
             let prompt = with_pictures(format!("Sam says to you: {question}"), 1, 0);
             let answer = gemini.generate(&system, &prompt, std::slice::from_ref(&picture)).await;
             println!("\n> {question}\n{}", answer.unwrap());
+        }
+        for question in [
+            "what does that image say?",
+            "can you read this screenshot for me",
+            "I love taking pictures",
+        ] {
+            let prompt = with_earlier(format!("Sam says to you: {question}"), false);
+            let answer = gemini.generate(&system, &prompt, &[]).await;
+            println!("\n(no picture) > {question}\n{}", answer.unwrap());
         }
     }
 }

@@ -377,9 +377,20 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                     let asked = messages.iter().find(|m| m.id == id)?;
                     Some(pictures::links(&asked.attachments))
                 };
-                let shown = pictures::about(own_pictures, replied_pictures, || answered().unwrap_or_default());
-                let (mut shown, missing) = pictures::read(&shown).await;
                 let profiles = profile_pictures(message, &question, &ctx.cache.current_user());
+                let mut shown = pictures::about(own_pictures, replied_pictures, || answered().unwrap_or_default());
+                // No picture came with the question: maybe it's about one that's already in the chat.
+                let looked_back = shown.is_empty() && profiles.is_none();
+                if looked_back {
+                    let recent = messages.iter().map(|m| pictures::Earlier {
+                        author: m.author.id.get(),
+                        at: line(m, bot_id).at,
+                        links: pictures::links(&m.attachments),
+                    });
+                    shown = pictures::earlier(&question, message.author.id.get(), now, recent.collect());
+                }
+                let found = !shown.is_empty();
+                let (mut shown, missing) = pictures::read(&shown).await;
                 let mut whose = Vec::new();
                 for (name, link) in profiles.iter().flatten() {
                     let (picture, _) = pictures::read(std::slice::from_ref(link)).await;
@@ -398,6 +409,9 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                 }
                 let prompt = with_links(prompt(&history, message.author.display_name(), &question, now), &read);
                 let mut prompt = pictures::with_pictures(prompt, shown.len() - whose.len(), missing);
+                if looked_back && (found || pictures::names_picture(&question)) {
+                    prompt = pictures::with_earlier(prompt, found);
+                }
                 if profiles.is_some() {
                     prompt = pictures::with_profile_pictures(prompt, &whose);
                 }
