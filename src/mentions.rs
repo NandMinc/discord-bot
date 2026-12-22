@@ -24,7 +24,7 @@ use crate::ai::quota::pacific_date;
 use crate::db::Db;
 use crate::memory::{self, Memory};
 use crate::music::{player, wish};
-use crate::{Data, ai, pictures, whitelist};
+use crate::{Data, ai, images, pictures, whitelist};
 
 /// The AI's personality: plain text, built into the bot. Edit `src/personality.txt` and rebuild to change it.
 pub const PERSONALITY: &str = include_str!("personality.txt");
@@ -343,6 +343,7 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
         };
         return send(ctx, message, text).await;
     }
+    let mut gallery = None;
     let reply = match route {
         Route::Purge => {
             if let Err(e) = crate::purge::discord::on_mention(ctx, message).await {
@@ -426,12 +427,20 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                         answer.unwrap_or_else(|why| why)
                     }
                 };
+                // Asked for a picture of something: search before replying, so it's one message (src/images/).
+                let (mut answer, query) = images::split(&answer);
+                if let Some(query) = query {
+                    match images::discord::find(&data.images, &query).await {
+                        Ok(pictures) => gallery = Some(pictures),
+                        Err(why) => answer = wish::with_note(&answer, &why),
+                    }
+                }
                 drop(typing);
                 answer
             }
         },
     };
-    send(ctx, message, &reply).await
+    send_with(ctx, message, &reply, gallery).await
 }
 
 /// The names and links of the profile pictures a question is about, or `None` if it isn't about any.
@@ -488,9 +497,10 @@ async fn answer_in_server(
     let queue = player::queue_for_ai(&data.music, guild);
     let prompt = wish::with_queue(&prompt, queue.as_deref());
     let system = format!(
-        "{PERSONALITY}{}{}{}",
+        "{PERSONALITY}{}{}{}{}",
         memory::INSTRUCTIONS,
         whitelist::INSTRUCTIONS,
+        images::INSTRUCTIONS,
         wish::INSTRUCTIONS
     );
     let answer = ai.try_ask_about(&system, &prompt, shown, now).await?;
@@ -534,10 +544,23 @@ async fn answer_in_server(
 
 /// Replies to their message. It may ping the asker, but nobody else, whatever the AI writes.
 async fn send(ctx: &serenity::Context, message: &serenity::Message, reply: &str) -> serenity::Result<()> {
-    let reply = serenity::CreateMessage::new()
+    send_with(ctx, message, reply, None).await
+}
+
+/// [`send`], with pictures from the web to scroll through.
+async fn send_with(
+    ctx: &serenity::Context,
+    message: &serenity::Message,
+    reply: &str,
+    pictures: Option<images::discord::Shown>,
+) -> serenity::Result<()> {
+    let mut reply = serenity::CreateMessage::new()
         .content(fit_discord(reply))
         .reference_message(message)
         .allowed_mentions(serenity::CreateAllowedMentions::new().replied_user(true));
+    if let Some(pictures) = pictures {
+        reply = reply.embed(pictures.embed).components(pictures.buttons);
+    }
     message.channel_id.send_message(&ctx.http, reply).await?;
     Ok(())
 }

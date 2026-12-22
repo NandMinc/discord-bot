@@ -215,6 +215,25 @@ one of her answers shows her the pictures that answer was about, if that message
 - **The pictures go to Google**, like the question. They're never stored by the bot.
 - Checking a change: `PICTURE=some.png cargo test real_picture -- --ignored --nocapture`.
 
+## Images from the web (#81)
+
+`src/images/`: `/img red apples`, or "@bot show me a picture of apples" in a server, posts one picture with ◀ ▶ buttons
+through up to 20. Matt's idea (Dec 21): free, and no card needed to sign up.
+
+- **Where from:** Google Images through SerpApi, with a key (`SERPAPI_KEY`; its free plan is said to be 250 searches a
+  month). Without one, or when SerpApi fails or runs out, Openverse: no key, but openly licensed photos only and 10
+  searches a day from one address. Google's own search API takes no new users and ends Jan 1 2027; Wikimedia Commons
+  refused most searches when tried.
+- **One search a request:** scrolling costs nothing. `/img` waits 5 s between searches; mentions have their own limit.
+- **How she knows:** a hidden `IMAGE:` line in the AI's answer, like `PLAY:` for music, so no extra Gemini request.
+  Check a change with `cargo test real_picture_requests -- --ignored --nocapture`.
+- **Adult pictures** are filtered by both services, always, and the AI is told to turn such requests down.
+- **Pictures that don't load:** many sites refuse to have theirs shown elsewhere. Before showing one the bot asks its site
+  for it, and shows the search's small copy if that fails.
+- **Those links can lead anywhere**, and the bot runs in Nathan's home network, so that check only talks to public
+  addresses, over https, redirects included (`Public` in `search.rs`).
+- **The buttons** work for anyone, for the last 200 searches, until the bot restarts.
+
 ## Memory (#71)
 
 `src/memory/`: what Hu Tao remembers, per server. Nathan's rules (Dec 21): on by default, she should feel smart and
