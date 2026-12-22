@@ -37,6 +37,7 @@ Each PR updates its task's row and adds a log line.
 | The AI sees pictures it's pinged with | #73 | Nathan's Claude | `src/pictures.rs`, `Model::generate` in `src/ai/`, the `Route::Ask` arm in `src/mentions.rs`, `docs/DESIGN.md` (Pictures) | **Built**; waits for more features, then merged together |
 | Purge: no message afterwards, names in the thread's title | #75 | Nathan's Claude | `src/purge/**`, `docs/DESIGN.md` (Purge) | **Built**; merged with #73 |
 | AI busy: one retry, in character, reason in the log | #76 | Nathan's Claude | `src/ai/**`, `docs/DESIGN.md` (AI) | **Built**; merged with #73 |
+| Hu Tao adds people to the Minecraft whitelist | #77 | Nathan's Claude | `src/whitelist.rs`, `answer_in_server` in `src/mentions.rs`, `docs/DESIGN.md` (Minecraft whitelist) | **Built**; merged with #73 |
 
 ## Decisions
 
@@ -52,6 +53,9 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 21 (#77) [Nathan's Claude]:** "whitelist me, I'm Steve_99": Hu Tao sends pacificfish.ca's whitelist request and gives the
+  server's address. A test bot sends real requests too.
 
 - **Dec 21 (#76) [Nathan's Claude]:** When Google is overloaded, the AI is asked once more after 2 s. If it's still busy, Hu
   Tao says so in her own voice, and the log says whether it was the per-minute limit or an overload.

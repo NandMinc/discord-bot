@@ -24,8 +24,7 @@ use crate::ai::quota::pacific_date;
 use crate::db::Db;
 use crate::memory::{self, Memory};
 use crate::music::{player, wish};
-use crate::pictures;
-use crate::{Data, ai};
+use crate::{Data, ai, pictures, whitelist};
 
 /// The AI's personality: plain text, built into the bot. Edit `src/personality.txt` and rebuild to change it.
 pub const PERSONALITY: &str = include_str!("personality.txt");
@@ -465,7 +464,7 @@ fn profile_pictures(
 }
 
 /// Asks the AI in a server, where it also has a memory (`src/memory/`) and the music queue (`src/music/wish.rs`), and
-/// does what its hidden lines say. `Err` says why there's no answer.
+/// does what its hidden lines say (the Minecraft whitelist too: `src/whitelist.rs`). `Err` says why there's no answer.
 async fn answer_in_server(
     ctx: &serenity::Context,
     message: &serenity::Message,
@@ -488,9 +487,18 @@ async fn answer_in_server(
     let prompt = memory::with_memory(prompt, &memory, message.author.display_name(), today);
     let queue = player::queue_for_ai(&data.music, guild);
     let prompt = wish::with_queue(&prompt, queue.as_deref());
-    let system = format!("{PERSONALITY}{}{}", memory::INSTRUCTIONS, wish::INSTRUCTIONS);
+    let system = format!(
+        "{PERSONALITY}{}{}{}",
+        memory::INSTRUCTIONS,
+        whitelist::INSTRUCTIONS,
+        wish::INSTRUCTIONS
+    );
     let answer = ai.try_ask_about(&system, &prompt, shown, now).await?;
     let (answer, change) = memory::split(question, &answer, &memory, today);
+    // A username can come from their notes too: "whitelist me" from someone who told her theirs before.
+    let notes = memory.person.iter().map(|note| note.text.as_str());
+    let said: Vec<&str> = std::iter::once(question).chain(notes).collect();
+    let (answer, names) = whitelist::split(&said.join("\n"), &answer);
     let (text, wish) = wish::split(question, &prompt, &answer);
     let missed = memory::missed_forgetting(question, &memory, &change);
     let forgets = !change.forget.is_empty();
@@ -506,10 +514,16 @@ async fn answer_in_server(
             }
         }
     }
+    let mut notes = Vec::new();
+    if !names.is_empty() {
+        notes.push(whitelist::ask(&names).await);
+    }
     if !wish.is_empty() {
         let place = (guild, message.channel_id);
-        let note = player::grant(ctx, &data.music, place, message.author.id, wish).await;
-        return Ok(wish::with_note(&text, &note));
+        notes.push(player::grant(ctx, &data.music, place, message.author.id, wish).await);
+    }
+    if !notes.is_empty() {
+        return Ok(wish::with_note(&text, &notes.join("\n")));
     }
     if missed {
         return Ok(memory::FORGOT_NOTHING.to_owned());

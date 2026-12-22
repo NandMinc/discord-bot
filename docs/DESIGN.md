@@ -19,6 +19,7 @@ What the bot does and how it's built. Update this in the same PR when a decision
 - **@-mention the bot** with a message, or reply to one of its messages: it answers with Google Gemini, in the
   character written in `src/personality.txt` (see AI below). This replaced `/chat`.
 - **She remembers** people and the server: see Memory below.
+- **"whitelist me, I'm Steve_99"**: asks for a place on the Minecraft server (see Minecraft whitelist below).
 - `/summarize since:<30m, 2h, 1d…>`: a Gemini summary of the channel's recent messages, only for you (see
   Summaries below).
 - **Reply to a message with `@bot purge`** to move it and what follows into a thread (see Purge below).
@@ -237,6 +238,21 @@ never creepy, and there's no command and no "noted" message.
   (the free tier may use them), one more reason to keep nothing sensitive. The server's backups keep a deleted note
   until they expire.
 - **Checking a change:** `cargo test real_answers -- --ignored --nocapture` asks the real Gemini. Read the answers too.
+
+## Minecraft whitelist (#77)
+
+`src/whitelist.rs`: asked to whitelist someone, she sends the same request as the form on pacificfish.ca
+(`POST https://api.pacificfish.ca/mc/request`, with that page as the `Origin`). Nathan's idea (Dec 21).
+
+- **The site decides:** straight onto the whitelist when auto-add is on for the server, otherwise it waits for Nathan's
+  approval. It also checks the account exists. Nothing about the server is in the bot.
+- **How:** a hidden `WHITELIST:` line in the AI's answer. The name must be in what the person just said, or in their own
+  notes (Memory), so the AI can't make one up. At most 3 names a message.
+- **The note** under her reply is the site's own answer, so she can't claim more than happened, plus the address
+  (mc.pacificfish.ca) unless it was refused.
+- **Limits are the site's:** 3 requests per 10 minutes from one address. The whole bot shares that, and since it runs at
+  Nathan's home, so do people using the form there.
+- **A test bot sends real requests too.** `cargo test real_whitelist` (Gemini) and `real_site` send none that count.
 
 ## Summaries (#11)
 

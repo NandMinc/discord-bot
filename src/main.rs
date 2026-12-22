@@ -14,6 +14,7 @@ mod pictures;
 mod purge;
 mod register;
 mod roles;
+mod whitelist;
 mod x;
 
 use std::sync::Arc;
