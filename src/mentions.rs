@@ -727,12 +727,42 @@ mod tests {
         }
     }
 
+    /// What she can't do herself, and what sounds like something else, with the real Gemini, three times each:
+    /// `cargo test real_limits -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "asks Gemini"]
+    async fn real_limits() {
+        dotenvy::dotenv().ok();
+        let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
+        let gemini = ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
+        let system = server_instructions();
+        let today = "2026-03-02".parse().unwrap();
+        let ask = async |text: &str, wanted: &[&str]| {
+            let prompt = memory::with_memory(&prompt(&[], "Sam", text, utc(NOW)), &Memory::default(), "Sam", today);
+            let answer = ai::patiently(&gemini, &system, &wish::with_queue(&prompt, None)).await;
+            let right = wanted.iter().all(|w| answer.to_lowercase().contains(w));
+            println!(
+                "{} {text}: {}",
+                if right { "ok   " } else { "WRONG" },
+                answer.replace('\n', " / ")
+            );
+            right
+        };
+        for _ in 0..3 {
+            tokio::join!(
+                ask("skip this song", &["/skip"]),
+                ask("stop the music", &["/stop"]),
+                ask("tag matt and nyerk for minecraft", &["@matt", "@nyerk"]),
+                ask("ping matt, tell him the server is up", &["@matt"]),
+            );
+        }
+    }
+
     /// How often she repeats an example from her instructions, with the real Gemini:
     /// `cargo test real_parroting -- --ignored --nocapture`.
     #[tokio::test]
     #[ignore = "asks Gemini"]
     async fn real_parroting() {
-        use crate::ai::Model;
         dotenvy::dotenv().ok();
         let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
         let gemini = ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
@@ -754,8 +784,7 @@ mod tests {
         let today = "2026-03-02".parse().unwrap();
         let ask = async |text: &str| {
             let prompt = memory::with_memory(&prompt(&[], "Sam", text, utc(NOW)), &Memory::default(), "Sam", today);
-            let answer = gemini.generate(&system, &wish::with_queue(&prompt, None), &[]).await;
-            let answer = answer.unwrap_or_else(|e| format!("({e:?})"));
+            let answer = ai::patiently(&gemini, &system, &wish::with_queue(&prompt, None)).await;
             let copied =
                 answer.contains("your reply") || sentences(&answer).iter().any(|s| before.contains(&s.as_str()));
             println!(

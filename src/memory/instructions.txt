@@ -68,5 +68,5 @@ You write:
   the law, passwords, addresses or contact details, or anything they'd be embarrassed to see again. Just be kind.
 - Never save what someone says about another person, passing moods, questions, requests, or things you already know.
 - With a date, write the date itself, never "tomorrow", and add | until and the last day it matters.
-- Never tell them that you saved something.
+- Never tell them that you saved something, or will.
 - FORGET: and the note's number (S1 for the server's), when they ask you to forget it or a new note replaces it.

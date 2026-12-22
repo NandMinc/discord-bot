@@ -48,6 +48,7 @@ Someone says: can I join the minecraft server?
 You write:
 <your reply, one short sentence, asking for their Minecraft username>
 
+- Only for the whitelist or joining the server. Any other talk about Minecraft is just talk: don't ask for usernames.
 - Asked to add someone, the name they give IS the username, however odd: don't ask for it again.
 - The username exactly as they wrote it. Never guess one, and never use their Discord name for it: ask.
 - If you just asked for their username and the last message gives it, write the line.
@@ -64,8 +65,15 @@ static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
 
 /// Splits the AI's answer into what people see and the names to ask for. A name counts only if it's in `known` (what the
 /// person said, and what they told her about themselves before): the AI must never make one up.
+/// Nor does someone she pings in the same answer: "tag matt for minecraft" isn't a request, and `Matt` is a Discord name.
 pub fn split(known: &str, answer: &str) -> (String, Vec<String>) {
     let known: Vec<String> = names_in(known).map(str::to_lowercase).collect();
+    let pinged: Vec<String> = answer
+        .split('@')
+        .skip(1)
+        .filter_map(|after| names_in(after).next().filter(|name| after.starts_with(name)))
+        .map(str::to_lowercase)
+        .collect();
     let mut names: Vec<String> = Vec::new();
     let mut seen = Vec::new();
     for line in answer.lines() {
@@ -74,7 +82,8 @@ pub fn split(known: &str, answer: &str) -> (String, Vec<String>) {
             Some(mark) if mark.eq_ignore_ascii_case(MARK) => {
                 for name in names_in(&bare[MARK.len()..]) {
                     let fresh = !names.iter().any(|n| n.eq_ignore_ascii_case(name));
-                    if is_name(name) && fresh && known.contains(&name.to_lowercase()) {
+                    let name_is = |list: &[String]| list.contains(&name.to_lowercase());
+                    if is_name(name) && fresh && name_is(&known) && !name_is(&pinged) {
                         names.push(name.to_owned());
                     }
                 }
@@ -181,6 +190,18 @@ mod tests {
     }
 
     #[test]
+    fn someone_she_pings_isnt_whitelisted() {
+        let said = "tag matt and nyerk for minecraft";
+        let (text, names) = split(said, "@Matt @nyerk Hop to it!\nWHITELIST: Matt\nWHITELIST: nyerk");
+        assert_eq!((text.as_str(), names), ("@Matt @nyerk Hop to it!", vec![]));
+        let both = split(
+            "whitelist Steve_99 and tell matt",
+            "@matt Company's coming!\nWHITELIST: Steve_99",
+        );
+        assert_eq!(both.1, ["Steve_99"], "others still count");
+    }
+
+    #[test]
     fn only_so_many_and_only_real_names() {
         let said = "add ab abc abd abe abf and abcdefghijklmnopq";
         assert_eq!(split(said, "WHITELIST: ab, abcdefghijklmnopq").1, [""; 0]);
@@ -222,7 +243,6 @@ mod tests {
     #[tokio::test]
     #[ignore = "asks Gemini"]
     async fn real_whitelist_requests() {
-        use crate::ai::Model;
         dotenvy::dotenv().ok();
         let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
         let gemini = crate::ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
@@ -244,7 +264,7 @@ mod tests {
             let prompt = format!("{chat}Sam says to you: {text}");
             let prompt = crate::memory::with_memory(&prompt, &memory, "Sam", today);
             let prompt = crate::music::wish::with_queue(&prompt, None);
-            let answer = gemini.generate(&system, &prompt, &[]).await.unwrap();
+            let answer = crate::ai::patiently(&gemini, &system, &prompt).await;
             let (_, names) = split(text, &answer);
             println!("\n> {text}\n{answer}\n  {names:?}");
             if names != want {

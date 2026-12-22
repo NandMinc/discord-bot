@@ -258,7 +258,6 @@ mod tests {
     #[tokio::test]
     #[ignore = "asks Gemini"]
     async fn real_picture_requests() {
-        use crate::ai::Model;
         dotenvy::dotenv().ok();
         let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
         let gemini = crate::ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
@@ -287,7 +286,7 @@ mod tests {
             };
             let prompt = crate::memory::with_memory(&prompt, &memory, "Sam", today);
             let prompt = crate::music::wish::with_queue(&prompt, None);
-            let answer = gemini.generate(&system, &prompt, &[]).await.unwrap();
+            let answer = crate::ai::patiently(&gemini, &system, &prompt).await;
             let (_, query) = split(&answer);
             println!("\n> {text}\n{answer}\n  {query:?}");
             let right = match (want, &query) {

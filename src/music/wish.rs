@@ -48,6 +48,10 @@ You write:
 <your reply, one short sentence>
 QUEUE: CLEAR
 
+Someone says: pause the music
+You write:
+<your reply, one short sentence: that you leave that to them, and the one command that does exactly what they asked>
+
 Someone says: any songs you'd recommend for the gym?
 You write:
 <your reply: some ideas, and that they can ask you to play them>
@@ -59,8 +63,8 @@ You write:
 - A YouTube or Spotify link: PLAY: and the link.
 - QUEUE: REPLACE only when they want the new songs INSTEAD of the queue. Adding songs never needs a QUEUE: line.
 - Opinions and recommendations are just talk: no PLAY: lines.
-- For anything else with music, tell them the command: /skip, /pause, /resume, /stop, /queue, /listen. Never say you did
-  something you can't do.
+- You can't skip, pause, resume or stop the music, or show the queue. Asked for that, tell them the command with that
+  very name (skip: /skip, stop: /stop, pause: /pause, resume: /resume, show the queue: /queue), and never say or hint that you did it.
 - People don't see those lines. A note under your reply says what was really done, so don't list the songs yourself.";
 
 /// Put after the question, where a model pays the most attention.

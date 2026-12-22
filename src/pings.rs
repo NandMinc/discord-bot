@@ -19,6 +19,10 @@ Someone says: ping matt and tell him dinner is ready
 You write:
 @matt <your reply, one short sentence>
 
+Someone says: get matt and priya in here for minecraft
+You write:
+@matt @priya <your reply, one short sentence>
+
 Someone says: what do you think of Matt?
 You write:
 <your reply, his name without the @>
@@ -222,7 +226,6 @@ mod tests {
     #[tokio::test]
     #[ignore = "asks Gemini"]
     async fn real_pings() {
-        use crate::ai::Model;
         dotenvy::dotenv().ok();
         let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
         let gemini = crate::ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
@@ -244,7 +247,7 @@ mod tests {
             let prompt = format!("{chat}PacificFish says to you: {text}");
             let prompt = crate::memory::with_memory(&prompt, &Default::default(), "PacificFish", today);
             let prompt = crate::music::wish::with_queue(&prompt, None);
-            let answer = gemini.generate(&system, &prompt, &[]).await.unwrap();
+            let answer = crate::ai::patiently(&gemini, &system, &prompt).await;
             let (seen, mut pinged) = ping(&answer);
             pinged.sort_unstable();
             println!("\n> {text}\n{seen}");
