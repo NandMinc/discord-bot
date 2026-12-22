@@ -53,7 +53,7 @@ Each PR updates its task's row and adds a log line.
 ## Log (newest first)
 
 - **Dec 21 (#75) [Nathan's Claude]:** Purge works in a real server (Nathan's test server). It no longer posts "Moved N messages", and
-  the thread's title has names, not `<@123>`.
+  the AI picks the thread's title from the whole conversation.
 
 - **Dec 21 (#73) [Nathan's Claude]:** Pinged with pictures, the AI sees them, and profile pictures when asked about one. `Model::generate` takes pictures too.
 
