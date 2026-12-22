@@ -14,8 +14,6 @@ use crate::{Context, Error};
 pub const MAX_HOURS: i64 = 48;
 /// The most messages a summary covers (the newest ones).
 pub const MAX_MESSAGES: usize = 250;
-/// How far back when `since` is left out and the asker's last message is too long ago to start from ([`catch_up`]).
-const DEFAULT_SPAN: Duration = Duration::hours(2);
 /// Discord returns at most 100 messages a call.
 const PAGE: u8 = 100;
 /// Each message is cut to this many characters, so one long paste can't crowd out the rest.
@@ -136,9 +134,12 @@ fn parse_amount(text: &str) -> Result<Duration, String> {
     Ok(total)
 }
 
-/// The window actually summarized: what was asked for, at most [`MAX_HOURS`]. True when it was cut down.
-pub fn window(asked: Duration) -> (Duration, bool) {
+/// The window actually summarized: what was asked for, at most [`MAX_HOURS`]. True when it was cut down. Without `asked`
+/// it's all of it: far enough to find the asker's last message ([`catch_up`]), and if that's further back, they've been
+/// away and want everything there is.
+pub fn window(asked: Option<Duration>) -> (Duration, bool) {
     let max = Duration::hours(MAX_HOURS);
+    let asked = asked.unwrap_or(max);
     if asked > max { (max, true) } else { (asked, false) }
 }
 
@@ -244,15 +245,9 @@ async fn summarize_channel(ctx: Context<'_>, asked: Option<Since>, now: DateTime
     let Some(ai) = &ctx.data().ai else {
         return "AI isn't set up on this bot: it needs a GEMINI_API_KEY (see .env.example).".into();
     };
-    let (span, capped_time) = window(asked.map_or(DEFAULT_SPAN, |asked| asked.span));
+    let (span, capped_time) = window(asked.map(|asked| asked.span));
     let since = now - span;
     let clock = (asked.is_some_and(|asked| asked.clock) && !capped_time).then_some(since);
-    // How far to read: their last message may be anywhere within reach.
-    let read_to = if asked.is_some() {
-        since
-    } else {
-        now - Duration::hours(MAX_HOURS)
-    };
     let mut mine = None;
     let bot_id = ctx.serenity_context().cache.current_user().id;
 
@@ -280,7 +275,7 @@ async fn summarize_channel(ctx: Context<'_>, asked: Option<Since>, now: DateTime
                 .map(|i| lines.len() + i);
         }
         lines.extend(batch.iter().map(|m| mentions::line(m, bot_id)));
-        if mine.is_some() || !need_more(&lines, full, read_to) {
+        if mine.is_some() || !need_more(&lines, full, since) {
             break;
         }
     }
@@ -382,9 +377,14 @@ mod tests {
 
     #[test]
     fn the_window_is_at_most_48_hours() {
-        assert_eq!(window(Duration::hours(2)), (Duration::hours(2), false));
-        assert_eq!(window(Duration::hours(48)), (Duration::hours(48), false));
-        assert_eq!(window(Duration::days(3)), (Duration::hours(48), true));
+        assert_eq!(window(Some(Duration::hours(2))), (Duration::hours(2), false));
+        assert_eq!(window(Some(Duration::hours(48))), (Duration::hours(48), false));
+        assert_eq!(window(Some(Duration::days(3))), (Duration::hours(48), true));
+        assert_eq!(
+            window(None),
+            (Duration::hours(48), false),
+            "away for long: all there is"
+        );
     }
 
     #[test]
