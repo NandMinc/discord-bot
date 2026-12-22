@@ -524,7 +524,8 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                     }
                 }
                 // Asked the time somewhere: the bot fills it in (src/time.rs).
-                let answer = crate::time::fill(&answer, now);
+                let zone = crate::time::zone_of(&data.db, message.author.id.get()).await;
+                let answer = crate::time::fill(&answer, now, zone);
                 drop(typing);
                 answer
             }
