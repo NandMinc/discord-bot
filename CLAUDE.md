@@ -65,6 +65,8 @@ and what's still open: `docs/DESIGN.md`. The repo tooling (the claim script) sta
   Discord calls in `discord.rs`).
   `src/mentions.rs`: what happens when the bot is @-mentioned; `src/personality.txt`: the AI's character.
   `src/memory/`: what she remembers about people and the server.
+  `src/pictures.rs`: the pictures the AI is shown.
+  `src/whitelist.rs`: asking for a place on the Minecraft server.
   `src/x/`: fixing X links and the Translate button.
   `src/music/`: music in calls (the rules in `mod.rs`, finding songs in `lookup.rs`, ducking in `duck.rs`,
   the Discord side in `player.rs`).

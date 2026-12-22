@@ -19,6 +19,7 @@ What the bot does and how it's built. Update this in the same PR when a decision
 - **@-mention the bot** with a message, or reply to one of its messages: it answers with Google Gemini, in the
   character written in `src/personality.txt` (see AI below). This replaced `/chat`.
 - **She remembers** people and the server: see Memory below.
+- **"whitelist me, I'm Steve_99"**: asks for a place on the Minecraft server (see Minecraft whitelist below).
 - `/summarize since:<30m, 2h, 1d…>`: a Gemini summary of the channel's recent messages, only for you (see
   Summaries below).
 - **Reply to a message with `@bot purge`** to move it and what follows into a thread (see Purge below).
@@ -148,8 +149,10 @@ and vx/dd/ee/instagramez were down or gave no video. A better file would need In
   thinking off (Google's queue, not thinking), past the bot's 60 s timeout.
 - **Out of usage:** Gemini's daily quota resets at midnight Pacific. When a 429 names the daily quota, the bot (as
   Hu Tao) says good night for the day, with the reset time (a Discord timestamp, shown in each reader's own zone) and makes
-  no more calls until then. A per-minute 429 or a 5xx says "busy, try again in a minute". A 429 that names neither
-  says "out of usage for now" without blocking the day. `GEMINI_DAILY_LIMIT`, when set, stops the bot by itself
+  no more calls until then. A 5xx (Google overloaded) is retried once after 2 s, which
+  counts as a request too. A per-minute 429 isn't: it lasts longer. If it still fails she says, in character, to ask
+  again in a minute. A 429 that names neither quota says a few minutes, without blocking the day. The log has the real
+  reason ("AI: Gemini refused with HTTP ...") (#76). `GEMINI_DAILY_LIMIT`, when set, stops the bot by itself
   first. Pacific midnight is computed with the US daylight-saving rules (`src/ai/quota.rs`), no time-zone database.
 - **Abuse:** up to 5 questions per person in any 60 seconds (#69); a reply can ping only the asker, so a model
   reply can't ping anyone else; the reply fits Discord's 2,000 characters. A question can be as long as a Discord message.
@@ -193,6 +196,25 @@ Runs on Nathan's TrueNAS home server as a container, deployed like Honed and Dai
   oldest of the five is a minute old; a refused question isn't counted (#69, replaced a flat 10 s wait). The bot replies to the message and may
   ping the asker, but no one else.
 
+## Pictures (#73)
+
+`src/pictures.rs`: pinged with pictures, or in reply to a message with some, the AI sees them (at most 4). Replying to
+one of her answers shows her the pictures that answer was about, if that message is among the last 15. A bare
+@-mention with a picture asks what she thinks of it.
+
+- They come through Discord's image proxy as WebP, at most 1536 pixels on the longest side: smaller, and a GIF becomes a
+  still, since Gemini can't read GIFs. They go to Gemini inside the request (`inlineData`), before the text.
+- **Asked about a picture without sending one** ("what does that image say?"), she's shown the latest in the recent chat
+  (at most an hour old). One the asker posted within the last 2 minutes, right before the ping, counts for any question.
+  With none to see, she's told to say so: she used to call it "blurry".
+- **Profile pictures:** a question about one ("what's my profile picture?", "rate @Matt's pfp") shows her the asker's,
+  her own, or that of whoever is @-mentioned, with the server's own version first. For anyone else she's told she can't
+  see it. She used to guess.
+- One that can't be read is mentioned to the AI, so she says so instead of guessing.
+- Not seen: videos, stickers, pictures from a link's preview, and pictures in the recent chat that nobody asks her about.
+- **The pictures go to Google**, like the question. They're never stored by the bot.
+- Checking a change: `PICTURE=some.png cargo test real_picture -- --ignored --nocapture`.
+
 ## Memory (#71)
 
 `src/memory/`: what Hu Tao remembers, per server. Nathan's rules (Dec 21): on by default, she should feel smart and
@@ -217,12 +239,32 @@ never creepy, and there's no command and no "noted" message.
   until they expire.
 - **Checking a change:** `cargo test real_answers -- --ignored --nocapture` asks the real Gemini. Read the answers too.
 
+## Minecraft whitelist (#77)
+
+`src/whitelist.rs`: asked to whitelist someone, she sends the same request as the form on pacificfish.ca
+(`POST https://api.pacificfish.ca/mc/request`, with that page as the `Origin`). Nathan's idea (Dec 21).
+
+- **The site decides:** straight onto the whitelist when auto-add is on for the server, otherwise it waits for Nathan's
+  approval. It also checks the account exists. Nothing about the server is in the bot.
+- **How:** a hidden `WHITELIST:` line in the AI's answer. The name must be in what the person just said, or in their own
+  notes (Memory), so the AI can't make one up. At most 3 names a message.
+- **The note** under her reply is the site's own answer, so she can't claim more than happened, plus the address
+  (mc.pacificfish.ca) unless it was refused.
+- **Limits are the site's:** 3 requests per 10 minutes from one address. The whole bot shares that, and since it runs at
+  Nathan's home, so do people using the form there.
+- **A test bot sends real requests too.** `cargo test real_whitelist` (Gemini) and `real_site` send none that count.
+
 ## Summaries (#11)
 
 `src/commands/summarize.rs`:
 
-- **How far back:** `since` takes amounts like `30m`, `2h`, `1d` or `1h30m` (default 2 h). A number needs a unit.
+- **How far back:** `since` takes amounts like `30m`, `2h`, `1d` or `1h30m` or a time (#78): `5pm`,
+  `5:30 pm`, `17:00`, `noon`, `yesterday 5pm`. Times are BC time (UTC-7 all year since 2026), since Discord doesn't tell a bot
+  where someone is, and mean the last time the clock said that. The heading shows the start in the reader's own zone.
   At most **48 h and 250 messages**, the newest (Nathan's limits): the reply says when it was cut.
+- **Without `since`** it covers what was said after the asker's own last message in the channel. If that's over 48 h or 250
+  messages ago (or they never wrote here), it's everything
+  within those limits (Nathan): they've been away.
 - **Only the asker sees it** (ephemeral), and it pings no one. A 30 s cooldown per person.
 - **It reads history in pages of 100** until it has passed the window's start, has 250, or the channel ends: at most
   3 Discord calls, then one Gemini request (the transcript: oldest first, `[name]: text`, each cut to 500
@@ -246,7 +288,10 @@ message and everything after it move into a new public thread.
   bigger one is named instead), bots' embeds are kept, people's link previews come back from the links. Times,
   reactions and reply links are lost. **Copying stops at the first failure and then nothing is deleted.** Once all
   are copied, messages under 14 days old are bulk-deleted, older ones one by one, and the `@bot purge` goes too.
-  The channel gets a "Moved N messages to #thread" line.
+  The channel gets no message about it: Discord's own "started a thread" line is enough (#75).
+- **The thread's title** comes from the AI, which reads the moved messages (so their text goes to Google; one Gemini
+  request a purge). If it's out of usage or takes over 10 s, the thread is named after the first message, with names
+  instead of mentions.
 - **The bot needs** Manage Messages, Manage Webhooks, Create Public Threads, Send Messages in Threads and Read
   Message History. It doesn't work inside a thread.
 

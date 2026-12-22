@@ -5,9 +5,11 @@
 use std::future::Future;
 use std::time::Duration;
 
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use serde_json::{Value, json};
 
-use super::{AiError, Model};
+use super::{AiError, Model, Picture};
 
 const BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 
@@ -15,10 +17,16 @@ const BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 const MAX_OUTPUT_TOKENS: u32 = 2048;
 
 /// The request body for one question. `system` is the model's instructions: its voice and its job.
-pub fn request_body(system: &str, prompt: &str) -> Value {
+///
+/// Pictures go before the text, as Google recommends.
+pub fn request_body(system: &str, prompt: &str, pictures: &[Picture]) -> Value {
+    let pictures = pictures
+        .iter()
+        .map(|p| json!({ "inlineData": { "mimeType": p.mime, "data": BASE64_STANDARD.encode(&p.data) } }));
+    let parts: Vec<Value> = pictures.chain([json!({ "text": prompt })]).collect();
     json!({
         "systemInstruction": { "parts": [{ "text": system }] },
-        "contents": [{ "role": "user", "parts": [{ "text": prompt }] }],
+        "contents": [{ "role": "user", "parts": parts }],
         // No thinking level: each model keeps its own default, which for the default Flash-Lite is the lowest
         // ("minimal"). Asking for a level some model lacks is an error (gemini-3.8-flash has no "minimal").
         "generationConfig": { "maxOutputTokens": MAX_OUTPUT_TOKENS },
@@ -60,15 +68,22 @@ pub fn classify_error(status: u16, body: &str) -> AiError {
         429 if says(&["perminute", "per_minute", "per minute", "rate_limit_exceeded"]) => AiError::Busy,
         429 => AiError::RateLimited,
         401 | 403 => AiError::KeyRejected,
-        408 | 500..=599 => AiError::Busy,
-        _ => {
-            let message = serde_json::from_str::<Value>(body)
-                .ok()
-                .and_then(|v| v["error"]["message"].as_str().map(str::to_owned))
-                .unwrap_or_default();
-            AiError::Failed(format!("HTTP {status}: {message}"))
-        }
+        408 | 500..=599 => AiError::Overloaded,
+        _ => AiError::Failed(format!("HTTP {status}: {}", message(body))),
     }
+}
+
+/// What Google says went wrong.
+fn message(body: &str) -> String {
+    let body = serde_json::from_str::<Value>(body).unwrap_or_default();
+    body["error"]["message"].as_str().unwrap_or_default().to_owned()
+}
+
+/// A line for the log about a failed response, so a per-minute limit and an overloaded Google can be told apart.
+fn log_line(status: u16, error: &AiError, body: &str) -> String {
+    let message = message(body).split_whitespace().collect::<Vec<_>>().join(" ");
+    let message = crate::mentions::shorten(&message, 300);
+    format!("AI: Gemini refused with HTTP {status}, {error:?}: {message}")
 }
 
 /// A Gemini client. The key goes in a header, never in the URL, so it can't leak into an error message.
@@ -89,12 +104,17 @@ impl Gemini {
 }
 
 impl Model for Gemini {
-    fn generate(&self, system: &str, prompt: &str) -> impl Future<Output = Result<String, AiError>> + Send {
+    fn generate(
+        &self,
+        system: &str,
+        prompt: &str,
+        pictures: &[Picture],
+    ) -> impl Future<Output = Result<String, AiError>> + Send {
         let request = self
             .http
             .post(format!("{BASE_URL}/models/{}:generateContent", self.model))
             .header("x-goog-api-key", &self.api_key)
-            .json(&request_body(system, prompt));
+            .json(&request_body(system, prompt, pictures));
         async move {
             let unreachable = |e: reqwest::Error| AiError::Unreachable(e.without_url().to_string());
             let response = request.send().await.map_err(unreachable)?;
@@ -103,7 +123,12 @@ impl Model for Gemini {
             if status == 200 {
                 parse_reply(&body)
             } else {
-                Err(classify_error(status, &body))
+                let error = classify_error(status, &body);
+                // `Failed` is logged by its caller.
+                if !matches!(error, AiError::Failed(_)) {
+                    eprintln!("{}", log_line(status, &error, &body));
+                }
+                Err(error)
             }
         }
     }
@@ -114,8 +139,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pictures_go_before_the_question() {
+        let picture = Picture {
+            mime: "image/webp",
+            data: b"hi".to_vec(),
+        };
+        let parts = &request_body("s", "what's this?", &[picture])["contents"][0]["parts"];
+        assert_eq!(
+            *parts,
+            json!([{ "inlineData": { "mimeType": "image/webp", "data": "aGk=" } }, { "text": "what's this?" }])
+        );
+    }
+
+    #[test]
     fn the_request_carries_the_question_and_the_instructions_and_leaves_thinking_to_the_model() {
-        let body = request_body("Talk like a pirate.", "any good co-op games?");
+        let body = request_body("Talk like a pirate.", "any good co-op games?", &[]);
         assert_eq!(body["contents"][0]["parts"][0]["text"], "any good co-op games?");
         assert_eq!(body["contents"][0]["role"], "user");
         assert_eq!(body["systemInstruction"]["parts"][0]["text"], "Talk like a pirate.");
@@ -199,7 +237,12 @@ mod tests {
     fn other_statuses() {
         assert_eq!(classify_error(403, "{}"), AiError::KeyRejected);
         assert_eq!(classify_error(401, "{}"), AiError::KeyRejected);
-        assert_eq!(classify_error(503, "{}"), AiError::Busy);
+        assert_eq!(classify_error(503, "{}"), AiError::Overloaded);
+        let body = r#"{"error":{"message":"The model is\n overloaded."}}"#;
+        assert_eq!(
+            log_line(503, &AiError::Overloaded, body),
+            "AI: Gemini refused with HTTP 503, Overloaded: The model is overloaded."
+        );
         assert_eq!(
             classify_error(400, r#"{"error":{"message":"bad model"}}"#),
             AiError::Failed("HTTP 400: bad model".to_owned())

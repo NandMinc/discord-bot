@@ -42,6 +42,11 @@ fn to_msg(message: &serenity::Message, names: &HashMap<u64, (String, String)>) -
         author,
         avatar,
         text: message.content.clone(),
+        mentions: message
+            .mentions
+            .iter()
+            .map(|user| (user.id.get(), user.display_name().to_owned()))
+            .collect(),
         attachments: message
             .attachments
             .iter()
@@ -203,13 +208,14 @@ pub async fn on_event(framework: poise::FrameworkContext<'_, Data, Error>, event
     let Some((action, id)) = Action::parse(&press.data.custom_id) else {
         return; // someone else's button
     };
-    if let Err(e) = on_button(framework.serenity_context, press, action, id).await {
+    if let Err(e) = on_button(framework.serenity_context, framework.user_data, press, action, id).await {
         eprintln!("purge: {e}");
     }
 }
 
 async fn on_button(
     ctx: &serenity::Context,
+    data: &Data,
     press: &serenity::ComponentInteraction,
     action: Action,
     id: u64,
@@ -276,7 +282,7 @@ async fn on_button(
             let count = session.picker.count();
             let note = format!("Moving {}… (about a minute for 100)", super::messages(count));
             press.create_response(&ctx.http, closed(&note)).await?;
-            let text = purge(ctx, &session, press.user.display_name()).await;
+            let text = purge(ctx, data, &session, press.user.display_name()).await;
             press
                 .edit_response(&ctx.http, EditInteractionResponse::new().content(text))
                 .await?;
@@ -286,7 +292,7 @@ async fn on_button(
 }
 
 /// Runs the purge and says how it went.
-async fn purge(ctx: &serenity::Context, session: &Session, caller: &str) -> String {
+async fn purge(ctx: &serenity::Context, data: &Data, session: &Session, caller: &str) -> String {
     let channel = ChannelId::new(session.channel);
     channel
         .delete_message(&ctx.http, MessageId::new(session.prompt))
@@ -307,18 +313,24 @@ async fn purge(ctx: &serenity::Context, session: &Session, caller: &str) -> Stri
     };
     // The `@bot purge` goes too. Its time is when the panel was made, near enough.
     let extra = [(session.command, session.created)];
-    let outcome = super::run(&api, session.picked(), &extra, Utc::now()).await;
+    let title = ai_title(data, session.picked()).await;
+    let outcome = super::run(&api, title, session.picked(), &extra, Utc::now()).await;
     webhook.delete(&ctx.http).await.ok();
-    if let Outcome::Moved { thread, count } = &outcome {
-        let pointer = format!("Moved {} to <#{thread}>.", super::messages(*count));
-        channel
-            .send_message(&ctx.http, CreateMessage::new().content(pointer))
-            .await
-            .ok();
-    } else {
+    // Nothing in the channel when it worked: Discord's own "started a thread" line already says it (#75).
+    if !matches!(outcome, Outcome::Moved { .. }) {
         eprintln!("purge: {outcome:?}");
     }
     super::outcome_text(&outcome)
+}
+
+/// A title for the thread from the AI. `None` (then the first message names it) without an AI, when it's out of usage,
+/// or when it takes too long: a purge never fails over its title.
+async fn ai_title(data: &Data, messages: &[Msg]) -> Option<String> {
+    let ai = data.ai.as_ref()?;
+    let prompt = super::title_prompt(messages)?;
+    let asked = ai.try_ask(super::TITLE_INSTRUCTIONS, &prompt, Utc::now());
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(10), asked).await;
+    super::title(&answer.ok()?.ok()?)
 }
 
 /// The real Discord, for [`super::run`].

@@ -15,8 +15,10 @@ use self::quota::{Quota, next_reset};
 pub enum AiError {
     /// Today's free quota is used up.
     OutOfUsageToday,
-    /// Too many requests this minute, or the service is overloaded: try again shortly.
+    /// Too many requests this minute: try again in a minute.
     Busy,
+    /// The service itself is overloaded: often over in seconds.
+    Overloaded,
     /// Rate limited, but the reply didn't say which quota.
     RateLimited,
     /// The model refused (safety filters).
@@ -31,10 +33,26 @@ pub enum AiError {
     Failed(String),
 }
 
+/// A picture that goes with a question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// Its type, like `image/png`.
+    pub mime: &'static str,
+    pub data: Vec<u8>,
+}
+
+/// How long to wait before asking an overloaded service once more.
+const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 0 } else { 2 });
+
 /// Something that answers a question, following `system`: the instructions for its voice and its job (`/chat`
 /// and `/summarize` each pass their own). Gemini in the bot; a fake in tests.
 pub trait Model: Sync {
-    fn generate(&self, system: &str, prompt: &str) -> impl Future<Output = Result<String, AiError>> + Send;
+    fn generate(
+        &self,
+        system: &str,
+        prompt: &str,
+        pictures: &[Picture],
+    ) -> impl Future<Output = Result<String, AiError>> + Send;
 }
 
 /// A model and the day's quota.
@@ -60,10 +78,31 @@ impl<M: Model> Ai<M> {
     /// Like [`Ai::ask`], but tells the answer (`Ok`) from the message saying why there isn't one (`Err`), for
     /// callers that wrap the answer in something of their own.
     pub async fn try_ask(&self, system: &str, prompt: &str, now: DateTime<Utc>) -> Result<String, String> {
+        self.try_ask_about(system, prompt, &[], now).await
+    }
+
+    /// Like [`Ai::try_ask`], with pictures the question is about.
+    pub async fn try_ask_about(
+        &self,
+        system: &str,
+        prompt: &str,
+        pictures: &[Picture],
+        now: DateTime<Utc>,
+    ) -> Result<String, String> {
         if let Err(out) = self.quota.lock().expect("quota lock").take(now) {
             return Err(out_of_usage(out.resets_at));
         }
-        match self.model.generate(system, prompt).await {
+        let mut answer = self.model.generate(system, prompt, pictures).await;
+        // One quiet retry when Google is overloaded. Not at the per-minute limit: that lasts longer than anyone waits,
+        // and asking again only adds to it. The retry counts too; without one left, the first answer stands.
+        if answer == Err(AiError::Overloaded) {
+            tokio::time::sleep(RETRY_AFTER).await;
+            let one_more = self.quota.lock().expect("quota lock").take(now).is_ok();
+            if one_more {
+                answer = self.model.generate(system, prompt, pictures).await;
+            }
+        }
+        match answer {
             Ok(answer) => Ok(answer),
             Err(AiError::OutOfUsageToday) => {
                 self.quota.lock().expect("quota lock").mark_exhausted(now);
@@ -93,10 +132,11 @@ pub fn out_of_usage(resets_at: DateTime<Utc>) -> String {
 fn explain(error: &AiError) -> String {
     match error {
         AiError::OutOfUsageToday => unreachable!("handled by the caller"),
-        AiError::Busy => "The AI is busy right now. Try again in a minute.",
+        AiError::Busy | AiError::Overloaded => {
+            "Aiya, too many patrons at my counter all at once! Give me a minute, then ask me again."
+        }
         AiError::RateLimited => {
-            "The AI is out of usage for now. Try again in a few minutes; the daily allowance resets at midnight \
-             Pacific."
+            "Phew, that's a lot of chatter for one sitting! Give me a few minutes, then ask me again."
         }
         AiError::Blocked => "The AI declined to answer that one.",
         AiError::Empty => "The AI didn't come up with an answer. Try asking another way.",
@@ -127,7 +167,7 @@ mod tests {
     }
 
     impl Model for Fake {
-        fn generate(&self, _system: &str, _prompt: &str) -> impl Future<Output = Result<String, AiError>> + Send {
+        fn generate(&self, _: &str, _: &str, _: &[Picture]) -> impl Future<Output = Result<String, AiError>> + Send {
             self.calls.fetch_add(1, Ordering::SeqCst);
             std::future::ready(self.result.clone())
         }
@@ -151,8 +191,14 @@ mod tests {
     struct Echo;
 
     impl Model for Echo {
-        fn generate(&self, system: &str, prompt: &str) -> impl Future<Output = Result<String, AiError>> + Send {
-            std::future::ready(Ok(format!("{system} | {prompt}")))
+        fn generate(
+            &self,
+            system: &str,
+            prompt: &str,
+            pictures: &[Picture],
+        ) -> impl Future<Output = Result<String, AiError>> + Send {
+            let seen = " + picture".repeat(pictures.len());
+            std::future::ready(Ok(format!("{system} | {prompt}{seen}")))
         }
     }
 
@@ -160,6 +206,12 @@ mod tests {
     async fn passes_the_instructions_and_question_to_the_model() {
         let ai = Ai::new(Echo, None);
         assert_eq!(ai.ask("Be a pirate.", "hi", utc(NOW)).await, "Be a pirate. | hi");
+        let picture = Picture {
+            mime: "image/png",
+            data: vec![1],
+        };
+        let answer = ai.try_ask_about("a", "b", &[picture], utc(NOW)).await;
+        assert_eq!(answer.unwrap(), "a | b + picture");
     }
 
     #[tokio::test]
@@ -215,6 +267,42 @@ mod tests {
         );
         let ai = Ai::new(Fake::new(Err(AiError::Busy)), None);
         assert_eq!(ai.try_ask("", "?", utc(NOW)).await, Err(explain(&AiError::Busy)));
+    }
+
+    /// A model that is overloaded a number of times, then answers.
+    struct Hiccup(AtomicU32);
+
+    impl Model for Hiccup {
+        fn generate(&self, _: &str, _: &str, _: &[Picture]) -> impl Future<Output = Result<String, AiError>> + Send {
+            let left = self.0.load(Ordering::SeqCst);
+            self.0.store(left.saturating_sub(1), Ordering::SeqCst);
+            std::future::ready(if left > 0 {
+                Err(AiError::Overloaded)
+            } else {
+                Ok("Hi!".to_owned())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn an_overloaded_service_is_asked_once_more() {
+        let ask = async |times: u32, limit: Option<u32>| {
+            let ai = Ai::new(Hiccup(AtomicU32::new(times)), limit);
+            ai.ask("", "?", utc(NOW)).await
+        };
+        let busy = explain(&AiError::Overloaded);
+        assert_eq!(ask(1, None).await, "Hi!");
+        assert_eq!(ask(2, None).await, busy, "only once");
+        assert_eq!(ask(1, Some(1)).await, busy, "the retry counts against the day's limit");
+        assert_eq!(ask(1, Some(2)).await, "Hi!");
+    }
+
+    #[test]
+    fn being_busy_is_said_in_character() {
+        for error in [AiError::Busy, AiError::Overloaded, AiError::RateLimited] {
+            let text = explain(&error);
+            assert!(!text.contains("AI") && text.contains("ask me again"), "{text}");
+        }
     }
 
     #[tokio::test]

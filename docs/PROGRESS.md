@@ -33,7 +33,12 @@ Each PR updates its task's row and adds a log line.
 | Music in plain words: "@bot play some songs by ..." | #62 | Nathan's Claude | `src/music/wish.rs`, `grant` in `src/music/player.rs`, the `Route::Ask` arm in `src/mentions.rs`, `docs/DESIGN.md` (Music) | **Done** (not yet tried live) |
 | Local test bots for both: `tools/dev.mjs` | #64 | Nathan's Claude | `tools/dev.mjs`, `tests/dev.test.mjs`, `README.md`, `.gitignore`, `CLAUDE.md` (commands), `docs/DESIGN.md` (Test bots) | **Built**; each person makes their bot |
 | Mentions: up to 5 questions a minute per person instead of a 10 s wait | #69 | Nathan's Claude | `Cooldowns` in `src/mentions.rs`, `docs/DESIGN.md` (the two cooldown lines) | **Done** |
-| Memory: the AI remembers people and the server | #71 | Nathan's Claude | `src/memory/**`, the `Route::Ask` arm and `answer_in_server` in `src/mentions.rs`, migration 5 in `src/db/mod.rs`, its line in `src/main.rs`, `docs/DESIGN.md` (Memory) | **Built**; not yet tried live |
+| Memory: the AI remembers people and the server | #71 | Nathan's Claude | `src/memory/**`, the `Route::Ask` arm and `answer_in_server` in `src/mentions.rs`, migration 5 in `src/db/mod.rs`, its line in `src/main.rs`, `docs/DESIGN.md` (Memory) | **Done** |
+| The AI sees pictures it's pinged with | #73 | Nathan's Claude | `src/pictures.rs`, `Model::generate` in `src/ai/`, the `Route::Ask` arm in `src/mentions.rs`, `docs/DESIGN.md` (Pictures) | **Built**; waits for more features, then merged together |
+| Purge: no message afterwards, names in the thread's title | #75 | Nathan's Claude | `src/purge/**`, `docs/DESIGN.md` (Purge) | **Built**; merged with #73 |
+| AI busy: one retry, in character, reason in the log | #76 | Nathan's Claude | `src/ai/**`, `docs/DESIGN.md` (AI) | **Built**; merged with #73 |
+| Hu Tao adds people to the Minecraft whitelist | #77 | Nathan's Claude | `src/whitelist.rs`, `answer_in_server` in `src/mentions.rs`, `docs/DESIGN.md` (Minecraft whitelist) | **Built**; merged with #73 |
+| /summarize: clock times like 5pm | #78 | Nathan's Claude | `src/commands/summarize.rs`, `docs/DESIGN.md` (Summaries) | **Built**; merged with #73 |
 
 ## Decisions
 
@@ -49,6 +54,20 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 21 (#78) [Nathan's Claude]:** `/summarize since:5pm` works, read as BC time. Without `since` it starts at your own
+  last message.
+
+- **Dec 21 (#77) [Nathan's Claude]:** "whitelist me, I'm Steve_99": Hu Tao sends pacificfish.ca's whitelist request and gives the
+  server's address. A test bot sends real requests too.
+
+- **Dec 21 (#76) [Nathan's Claude]:** When Google is overloaded, the AI is asked once more after 2 s. If it's still busy, Hu
+  Tao says so in her own voice, and the log says whether it was the per-minute limit or an overload.
+
+- **Dec 21 (#75) [Nathan's Claude]:** Purge works in a real server (Nathan's test server). It no longer posts "Moved N messages", and
+  the AI picks the thread's title from the whole conversation.
+
+- **Dec 21 (#73) [Nathan's Claude]:** Pinged with pictures, the AI sees them, and profile pictures when asked about one. `Model::generate` takes pictures too.
 
 - **Dec 21 (#71) [Nathan's Claude]:** Hu Tao remembers people and the server (migration 5): familiarity and a few facts
   each, "what do you know about me", "forget that", "forget everything about me". In `src/mentions.rs` the AI call for

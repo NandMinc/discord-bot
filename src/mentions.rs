@@ -24,7 +24,7 @@ use crate::ai::quota::pacific_date;
 use crate::db::Db;
 use crate::memory::{self, Memory};
 use crate::music::{player, wish};
-use crate::{Data, ai};
+use crate::{Data, ai, pictures, whitelist};
 
 /// The AI's personality: plain text, built into the bot. Edit `src/personality.txt` and rebuild to change it.
 pub const PERSONALITY: &str = include_str!("personality.txt");
@@ -143,10 +143,10 @@ pub fn links_for(content: &str, replied_to: Option<&str>) -> Vec<Link> {
     links
 }
 
-/// A bare mention with links to read (say, in reply to someone's post) asks what she thinks of them.
-pub fn with_bare_mention(route: Route, has_links: bool) -> Route {
+/// A bare mention with links or pictures (say, in reply to someone's post) asks what she thinks of them.
+pub fn with_bare_mention(route: Route, has_something: bool) -> Route {
     match route {
-        Route::Empty if has_links => Route::Ask("What do you think of this?".to_owned()),
+        Route::Empty if has_something => Route::Ask("What do you think of this?".to_owned()),
         route => route,
     }
 }
@@ -170,8 +170,8 @@ pub fn with_links(prompt: String, read: &[(Link, Option<String>)]) -> String {
         })
         .collect();
     format!(
-        "{prompt}\n\nThe posts they linked, as far as you could read them. You can't watch videos or see pictures, so \
-         go by this, and never make up what a post shows:\n{}",
+        "{prompt}\n\nThe posts they linked, as far as you could read them. You can't watch the videos or see the \
+         pictures in those posts, so go by this, and never make up what a post shows:\n{}",
         lines.join("\n")
     )
 }
@@ -318,13 +318,16 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
         return Ok(());
     }
     let links = links_for(&message.content, replied.map(|m| m.content.as_str()));
+    let own_pictures = pictures::links(&message.attachments);
+    let replied_pictures = replied.map(|m| pictures::links(&m.attachments)).unwrap_or_default();
+    let has_something = !(links.is_empty() && own_pictures.is_empty() && replied_pictures.is_empty());
     let mentioned: Vec<(u64, String)> = message
         .mentions
         .iter()
         .map(|user| (user.id.get(), user.display_name().to_owned()))
         .collect();
     let now = Utc::now();
-    let route = with_bare_mention(route(&message.content, bot_id.get(), &mentioned), !links.is_empty());
+    let route = with_bare_mention(route(&message.content, bot_id.get(), &mentioned), has_something);
     // "Forget everything about me" is done here, not by the AI, so it works even when the AI is out of usage.
     if let (Route::Ask(question), Some(guild)) = (&route, message.guild_id)
         && let Some(order) = memory::order(question)
@@ -357,13 +360,44 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                 // Context: the messages just before this one. Without them (no permission to read history, or
                 // Discord unreachable) the bot still answers the question on its own.
                 let earlier = serenity::GetMessages::new().before(message.id).limit(CONTEXT_MESSAGES);
-                let history: Vec<Line> = match message.channel_id.messages(&ctx.http, earlier).await {
-                    Ok(messages) => messages.iter().map(|m| line(m, bot_id)).collect(),
-                    Err(e) => {
+                let messages = message
+                    .channel_id
+                    .messages(&ctx.http, earlier)
+                    .await
+                    .unwrap_or_else(|e| {
                         eprintln!("Couldn't read the channel's recent messages: {e}");
                         Vec::new()
-                    }
+                    });
+                let history: Vec<Line> = messages.iter().map(|m| line(m, bot_id)).collect();
+                // Replying to one of her answers: the message that answer replied to, if it's still in view.
+                let answered = || {
+                    let answer = replied.filter(|m| m.author.id == bot_id)?;
+                    let id = answer.message_reference.as_ref()?.message_id?;
+                    let asked = messages.iter().find(|m| m.id == id)?;
+                    Some(pictures::links(&asked.attachments))
                 };
+                let profiles = profile_pictures(message, &question, &ctx.cache.current_user());
+                let mut shown = pictures::about(own_pictures, replied_pictures, || answered().unwrap_or_default());
+                // No picture came with the question: maybe it's about one that's already in the chat.
+                let looked_back = shown.is_empty() && profiles.is_none();
+                if looked_back {
+                    let recent = messages.iter().map(|m| pictures::Earlier {
+                        author: m.author.id.get(),
+                        at: line(m, bot_id).at,
+                        links: pictures::links(&m.attachments),
+                    });
+                    shown = pictures::earlier(&question, message.author.id.get(), now, recent.collect());
+                }
+                let found = !shown.is_empty();
+                let (mut shown, missing) = pictures::read(&shown).await;
+                let mut whose = Vec::new();
+                for (name, link) in profiles.iter().flatten() {
+                    let (picture, _) = pictures::read(std::slice::from_ref(link)).await;
+                    if !picture.is_empty() {
+                        whose.push(name.clone());
+                        shown.extend(picture);
+                    }
+                }
                 let mut read = Vec::new();
                 for link in links {
                     let what = match &link {
@@ -373,11 +407,22 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                     read.push((link, what));
                 }
                 let prompt = with_links(prompt(&history, message.author.display_name(), &question, now), &read);
+                let mut prompt = pictures::with_pictures(prompt, shown.len() - whose.len(), missing);
+                if looked_back && (found || pictures::names_picture(&question)) {
+                    prompt = pictures::with_earlier(prompt, found);
+                }
+                if profiles.is_some() {
+                    prompt = pictures::with_profile_pictures(prompt, &whose);
+                }
                 // In a server she can also queue music she's asked for (src/music/wish.rs).
                 let answer = match message.guild_id {
-                    None => ai.ask(PERSONALITY, &prompt, now).await,
+                    None => {
+                        let answer = ai.try_ask_about(PERSONALITY, &prompt, &shown, now).await;
+                        answer.unwrap_or_else(|why| why)
+                    }
                     Some(guild) => {
-                        let answer = answer_in_server(ctx, message, data, ai, guild, (&question, &prompt), now).await;
+                        let answer =
+                            answer_in_server(ctx, message, data, ai, guild, (&question, &prompt, &shown), now).await;
                         answer.unwrap_or_else(|why| why)
                     }
                 };
@@ -389,15 +434,44 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
     send(ctx, message, &reply).await
 }
 
+/// The names and links of the profile pictures a question is about, or `None` if it isn't about any.
+fn profile_pictures(
+    message: &serenity::Message,
+    question: &str,
+    bot: &serenity::User,
+) -> Option<Vec<(String, String)>> {
+    let named = |id: serenity::UserId| message.content.contains(&format!("<@{id}>"));
+    let others: Vec<&serenity::User> = message
+        .mentions
+        .iter()
+        .filter(|user| user.id != bot.id && named(user.id))
+        .collect();
+    let link = |user: &serenity::User, member: Option<&serenity::PartialMember>| {
+        let here = message.guild_id.zip(member.and_then(|m| m.avatar.as_ref()));
+        (user.display_name().to_owned(), pictures::profile_link(user, here))
+    };
+    let whose = pictures::profile_pictures(question, !others.is_empty())?;
+    let mut found: Vec<_> = whose
+        .into_iter()
+        .flat_map(|whose| match whose {
+            pictures::Whose::Mentioned => others.iter().map(|user| link(user, user.member.as_deref())).collect(),
+            pictures::Whose::Asker => vec![link(&message.author, message.member.as_deref())],
+            pictures::Whose::Bot => vec![("you (your own)".to_owned(), pictures::profile_link(bot, None))],
+        })
+        .collect();
+    found.truncate(pictures::MAX_PICTURES);
+    Some(found)
+}
+
 /// Asks the AI in a server, where it also has a memory (`src/memory/`) and the music queue (`src/music/wish.rs`), and
-/// does what its hidden lines say. `Err` says why there's no answer.
+/// does what its hidden lines say (the Minecraft whitelist too: `src/whitelist.rs`). `Err` says why there's no answer.
 async fn answer_in_server(
     ctx: &serenity::Context,
     message: &serenity::Message,
     data: &Data,
     ai: &ai::Ai<ai::gemini::Gemini>,
     guild: serenity::GuildId,
-    (question, prompt): (&str, &str),
+    (question, prompt, shown): (&str, &str, &[ai::Picture]),
     now: DateTime<Utc>,
 ) -> Result<String, String> {
     let (server, user, today) = (guild.get(), message.author.id.get(), pacific_date(now));
@@ -413,9 +487,18 @@ async fn answer_in_server(
     let prompt = memory::with_memory(prompt, &memory, message.author.display_name(), today);
     let queue = player::queue_for_ai(&data.music, guild);
     let prompt = wish::with_queue(&prompt, queue.as_deref());
-    let system = format!("{PERSONALITY}{}{}", memory::INSTRUCTIONS, wish::INSTRUCTIONS);
-    let answer = ai.try_ask(&system, &prompt, now).await?;
+    let system = format!(
+        "{PERSONALITY}{}{}{}",
+        memory::INSTRUCTIONS,
+        whitelist::INSTRUCTIONS,
+        wish::INSTRUCTIONS
+    );
+    let answer = ai.try_ask_about(&system, &prompt, shown, now).await?;
     let (answer, change) = memory::split(question, &answer, &memory, today);
+    // A username can come from their notes too: "whitelist me" from someone who told her theirs before.
+    let notes = memory.person.iter().map(|note| note.text.as_str());
+    let said: Vec<&str> = std::iter::once(question).chain(notes).collect();
+    let (answer, names) = whitelist::split(&said.join("\n"), &answer);
     let (text, wish) = wish::split(question, &prompt, &answer);
     let missed = memory::missed_forgetting(question, &memory, &change);
     let forgets = !change.forget.is_empty();
@@ -431,10 +514,16 @@ async fn answer_in_server(
             }
         }
     }
+    let mut notes = Vec::new();
+    if !names.is_empty() {
+        notes.push(whitelist::ask(&names).await);
+    }
     if !wish.is_empty() {
         let place = (guild, message.channel_id);
-        let note = player::grant(ctx, &data.music, place, message.author.id, wish).await;
-        return Ok(wish::with_note(&text, &note));
+        notes.push(player::grant(ctx, &data.music, place, message.author.id, wish).await);
+    }
+    if !notes.is_empty() {
+        return Ok(wish::with_note(&text, &notes.join("\n")));
     }
     if missed {
         return Ok(memory::FORGOT_NOTHING.to_owned());
