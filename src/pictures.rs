@@ -60,6 +60,74 @@ pub fn about(own: Vec<String>, replied: Vec<String>, before: impl FnOnce() -> Ve
     all
 }
 
+/// Whose profile picture a question is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whose {
+    /// The people it @-mentions (not the bot).
+    Mentioned,
+    Asker,
+    Bot,
+}
+
+/// Reads whose profile pictures a question asks about: `None` if it isn't about one, and an empty list if it doesn't say
+/// whose. `mentions`: whether it @-mentions anyone but the bot.
+pub fn profile_pictures(question: &str, mentions: bool) -> Option<Vec<Whose>> {
+    let text = question.to_lowercase().replace(['\'', '’'], "");
+    let words: Vec<&str> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let has = |any: &[&str]| words.iter().any(|w| any.contains(w));
+    let (mine, yours) = (has(&["my", "mine", "me", "i"]), has(&["your", "yours", "ur"]));
+    let named = has(&["pfp", "pfps"])
+        || words
+            .windows(2)
+            .any(|w| w[0] == "profile" && ["pic", "pics", "picture", "pictures", "photo", "image"].contains(&w[1]))
+        // Avatar is also a film.
+        || (has(&["avatar", "avatars"]) && (has(&["my", "your", "ur", "his", "her", "their"]) || mentions));
+    if !named {
+        return None;
+    }
+    let mut whose = Vec::new();
+    if mentions {
+        whose.push(Whose::Mentioned);
+    }
+    if yours {
+        whose.push(Whose::Bot);
+    }
+    // "Do you like @Matt's pfp? I do": the "I" isn't about a picture once someone else is named.
+    if has(&["my", "mine"]) || (mine && whose.is_empty()) {
+        whose.push(Whose::Asker);
+    }
+    Some(whose)
+}
+
+/// The link to someone's profile picture: the one they set for this server, or their usual one. Never a GIF.
+pub fn profile_link(user: &serenity::User, in_server: Option<(serenity::GuildId, &serenity::ImageHash)>) -> String {
+    match in_server {
+        Some((guild, hash)) => format!(
+            "https://cdn.discordapp.com/guilds/{guild}/users/{}/avatars/{hash}.webp?size=1024",
+            user.id
+        ),
+        None => user.static_face(),
+    }
+}
+
+/// `prompt` with a line about the profile pictures, which come after the other pictures. `names`: whose they are.
+pub fn with_profile_pictures(prompt: String, names: &[String]) -> String {
+    match names {
+        [] => format!(
+            "{prompt}\n\n(They ask about a profile picture you can't see. Say so, and don't guess what's on it. You can \
+             look at theirs, your own, or that of someone they @-mention.)"
+        ),
+        names => format!(
+            "{prompt}\n\n(You can see the profile picture of {}, in that order, after any other pictures. Answer from \
+             what's really in it.)",
+            names.join(", then of ")
+        ),
+    }
+}
+
 /// Fetches the pictures, side by side. Returns the readable ones and how many couldn't be read.
 pub async fn read(links: &[String]) -> (Vec<Picture>, usize) {
     let mut pictures = Vec::new();
@@ -179,6 +247,48 @@ mod tests {
         assert_eq!(with_pictures("q".into(), 0, 0), "q");
         let text = with_pictures("q".into(), 2, 1);
         assert!(text.starts_with("q\n") && text.contains("see 2 pictures") && text.contains("1 picture that wouldn't"));
+    }
+
+    #[test]
+    fn a_question_says_whose_profile_picture() {
+        use Whose::*;
+        let whose = |question: &str| profile_pictures(question, false);
+        assert_eq!(whose("what's my profile picture?"), Some(vec![Asker]));
+        assert_eq!(whose("do I look good in this pfp"), Some(vec![Asker]));
+        assert_eq!(whose("who drew your avatar?"), Some(vec![Bot]));
+        assert_eq!(whose("is my pfp better than yours"), Some(vec![Bot, Asker]));
+        assert_eq!(whose("what's Sam's pfp"), Some(vec![]));
+        assert_eq!(whose("have you seen Avatar?"), None);
+        assert_eq!(whose("what's my picture of?"), None);
+        assert_eq!(profile_pictures("I love @Matt's pfp", true), Some(vec![Mentioned]));
+        assert_eq!(
+            profile_pictures("rank my pfp and @Matt's", true),
+            Some(vec![Mentioned, Asker])
+        );
+    }
+
+    #[test]
+    fn the_servers_own_profile_picture_comes_first() {
+        let user: serenity::User = serde_json::from_value(serde_json::json!({
+            "id": "7", "username": "sam", "discriminator": "0", "global_name": null, "bot": false,
+            "avatar": "a_00000000000000000000000000000001",
+        }))
+        .unwrap();
+        let usual = profile_link(&user, None);
+        assert!(usual.contains("/avatars/7/a_") && usual.contains(".webp"), "{usual}");
+        let hash = "00000000000000000000000000000002".parse().unwrap();
+        let here = profile_link(&user, Some((serenity::GuildId::new(9), &hash)));
+        assert_eq!(
+            here,
+            format!("https://cdn.discordapp.com/guilds/9/users/7/avatars/{hash}.webp?size=1024")
+        );
+    }
+
+    #[test]
+    fn the_ai_is_told_whose_profile_pictures_it_sees() {
+        let text = with_profile_pictures("q".into(), &["Matt".into(), "Sam".into()]);
+        assert!(text.contains("profile picture of Matt, then of Sam, in that order"));
+        assert!(with_profile_pictures("q".into(), &[]).contains("can't see"));
     }
 
     /// The real Gemini, by hand: `PICTURE=some.png cargo test real_picture -- --ignored --nocapture`.

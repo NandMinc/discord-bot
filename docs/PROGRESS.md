@@ -55,7 +55,7 @@ Each PR updates its task's row and adds a log line.
 - **Dec 21 (#75) [Nathan's Claude]:** Purge works in a real server (Nathan's test server). It no longer posts "Moved N messages", and
   the thread's title has names, not `<@123>`.
 
-- **Dec 21 (#73) [Nathan's Claude]:** Pinged with pictures, the AI sees them. `Model::generate` takes pictures too.
+- **Dec 21 (#73) [Nathan's Claude]:** Pinged with pictures, the AI sees them, and profile pictures when asked about one. `Model::generate` takes pictures too.
 
 - **Dec 21 (#71) [Nathan's Claude]:** Hu Tao remembers people and the server (migration 5): familiarity and a few facts
   each, "what do you know about me", "forget that", "forget everything about me". In `src/mentions.rs` the AI call for

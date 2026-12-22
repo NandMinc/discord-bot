@@ -201,6 +201,9 @@ one of her answers shows her the pictures that answer was about, if that message
 
 - They come through Discord's image proxy as WebP, at most 1536 pixels on the longest side: smaller, and a GIF becomes a
   still, since Gemini can't read GIFs. They go to Gemini inside the request (`inlineData`), before the text.
+- **Profile pictures:** a question about one ("what's my profile picture?", "rate @Matt's pfp") shows her the asker's,
+  her own, or that of whoever is @-mentioned, with the server's own version first. For anyone else she's told she can't
+  see it. She used to guess.
 - One that can't be read is mentioned to the AI, so she says so instead of guessing.
 - Not seen: videos, stickers, pictures from a link's preview, and pictures in the recent chat nobody pinged her with.
 - **The pictures go to Google**, like the question. They're never stored by the bot.

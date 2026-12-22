@@ -378,7 +378,16 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                     Some(pictures::links(&asked.attachments))
                 };
                 let shown = pictures::about(own_pictures, replied_pictures, || answered().unwrap_or_default());
-                let (shown, missing) = pictures::read(&shown).await;
+                let (mut shown, missing) = pictures::read(&shown).await;
+                let profiles = profile_pictures(message, &question, &ctx.cache.current_user());
+                let mut whose = Vec::new();
+                for (name, link) in profiles.iter().flatten() {
+                    let (picture, _) = pictures::read(std::slice::from_ref(link)).await;
+                    if !picture.is_empty() {
+                        whose.push(name.clone());
+                        shown.extend(picture);
+                    }
+                }
                 let mut read = Vec::new();
                 for link in links {
                     let what = match &link {
@@ -388,7 +397,10 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                     read.push((link, what));
                 }
                 let prompt = with_links(prompt(&history, message.author.display_name(), &question, now), &read);
-                let prompt = pictures::with_pictures(prompt, shown.len(), missing);
+                let mut prompt = pictures::with_pictures(prompt, shown.len() - whose.len(), missing);
+                if profiles.is_some() {
+                    prompt = pictures::with_profile_pictures(prompt, &whose);
+                }
                 // In a server she can also queue music she's asked for (src/music/wish.rs).
                 let answer = match message.guild_id {
                     None => {
@@ -407,6 +419,35 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
         },
     };
     send(ctx, message, &reply).await
+}
+
+/// The names and links of the profile pictures a question is about, or `None` if it isn't about any.
+fn profile_pictures(
+    message: &serenity::Message,
+    question: &str,
+    bot: &serenity::User,
+) -> Option<Vec<(String, String)>> {
+    let named = |id: serenity::UserId| message.content.contains(&format!("<@{id}>"));
+    let others: Vec<&serenity::User> = message
+        .mentions
+        .iter()
+        .filter(|user| user.id != bot.id && named(user.id))
+        .collect();
+    let link = |user: &serenity::User, member: Option<&serenity::PartialMember>| {
+        let here = message.guild_id.zip(member.and_then(|m| m.avatar.as_ref()));
+        (user.display_name().to_owned(), pictures::profile_link(user, here))
+    };
+    let whose = pictures::profile_pictures(question, !others.is_empty())?;
+    let mut found: Vec<_> = whose
+        .into_iter()
+        .flat_map(|whose| match whose {
+            pictures::Whose::Mentioned => others.iter().map(|user| link(user, user.member.as_deref())).collect(),
+            pictures::Whose::Asker => vec![link(&message.author, message.member.as_deref())],
+            pictures::Whose::Bot => vec![("you (your own)".to_owned(), pictures::profile_link(bot, None))],
+        })
+        .collect();
+    found.truncate(pictures::MAX_PICTURES);
+    Some(found)
 }
 
 /// Asks the AI in a server, where it also has a memory (`src/memory/`) and the music queue (`src/music/wish.rs`), and
