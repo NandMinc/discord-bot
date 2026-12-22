@@ -39,7 +39,7 @@ Each PR updates its task's row and adds a log line.
 | AI busy: one retry, in character, reason in the log | #76 | Nathan's Claude | `src/ai/**`, `docs/DESIGN.md` (AI) | **Built**; merged with #73 |
 | Hu Tao adds people to the Minecraft whitelist | #77 | Nathan's Claude | `src/whitelist.rs`, `answer_in_server` in `src/mentions.rs`, `docs/DESIGN.md` (Minecraft whitelist) | **Built**; merged with #73 |
 | /summarize: clock times like 5pm | #78 | Nathan's Claude | `src/commands/summarize.rs`, `docs/DESIGN.md` (Summaries) | **Built**; merged with #73 |
-| Hu Tao can ping people and bots | #79 | Nathan's Claude | `src/pings.rs`, `answer_in_server` and `send` in `src/mentions.rs`, `docs/DESIGN.md` (Pings) | **Built** |
+| Hu Tao can ping people and bots | #79 | Nathan's Claude | `src/pings.rs`, `src/banter.rs`, `answer_in_server` and `send` in `src/mentions.rs`, `docs/DESIGN.md` (Pings) | **Built** |
 
 ## Decisions
 
@@ -57,7 +57,7 @@ Each PR updates its task's row and adds a log line.
 ## Log (newest first)
 
 - **Dec 21 (#79) [Nathan's Claude]:** Asked to, Hu Tao pings people and other bots (at most 3 a message; never @everyone or
-  roles). She also answers a bot that @-mentions her, without pinging it back.
+  roles). Two bots go back and forth, at most 5 messages each (`src/banter.rs`).
 
 - **Dec 21 (#78) [Nathan's Claude]:** `/summarize since:5pm` works, read as BC time. Without `since` it starts at your own
   last message.

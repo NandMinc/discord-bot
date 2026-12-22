@@ -13,7 +13,7 @@ pub const INSTRUCTIONS: &str = "
 PINGING:
 
 Writing @ and someone's name, like @Matt, really pings them: their phone buzzes. Do it only when the last message asks you
-to ping, tag, call or get someone, or to tell or ask someone something. Other bots can be pinged the same way.
+to ping, tag, call or get someone, or to tell or ask someone something, talk to them or argue with them. Other bots can be pinged the same way.
 
 Someone says: ping matt and tell him dinner is ready
 You write:
@@ -34,6 +34,7 @@ pub struct Person {
     pub names: Vec<String>,
     /// In this conversation, so the likelier one when two people share a name.
     pub near: bool,
+    pub bot: bool,
 }
 
 /// Everyone in reach: those in the conversation (`messages`: this one, then the recent ones), then the server's members
@@ -53,6 +54,7 @@ pub fn people(ctx: &serenity::Context, guild: serenity::GuildId, messages: &[&se
                 id: user.id.get(),
                 names: names.collect(),
                 near,
+                bot: user.bot,
             }),
         }
     };
@@ -149,6 +151,7 @@ mod tests {
             id,
             names: names.iter().map(|n| (*n).to_owned()).collect(),
             near,
+            bot: false,
         }
     }
 

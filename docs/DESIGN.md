@@ -225,11 +225,14 @@ one of her answers shows her the pictures that answer was about, if that message
   username or first name. A name two people share goes to the one in the conversation, or to nobody.
 - **Never @everyone, @here or roles:** a reply allows only the user IDs found, at most 3, whatever the AI writes.
 - Song titles and other notes under her reply never ping.
-- **Other bots can talk to her too:** she answers one that @-mentions her in its text (a bot's reply alone doesn't count).
-  Two bots must never go on forever, so that answer pings nobody, which ends the exchange, and a channel gets at most 3
-  answers to bots in 10 minutes; past that, or without an AI answer, she's silent. A bot gets only talk: no music,
-  whitelist, memory or purge. Webhooks are never answered: purge posts its copies through one.
-- Checking a change: `cargo test real_pings -- --ignored --nocapture`.
+- **Bots go back and forth** (`src/banter.rs`): asked to ping another bot, she starts an exchange, and she answers a bot that
+  @-mentions her in its text (a bot's bare reply doesn't count), naming it back. Nathan's rule: **at most 5 messages each**,
+  the first included. Each bot keeps its own count per channel and goes quiet at the limit, so it ends whatever the other
+  does. Only a person sets off a new one, or 10 quiet minutes. 3 seconds between messages. A full exchange between two of
+  her costs 10 Gemini requests.
+- A bot gets only talk: no music, whitelist, memory or purge. When the AI can't answer, she's silent. Webhooks are never
+  answered: purge posts its copies through one.
+- Checking a change: `cargo test real_pings -- --ignored --nocapture`, or `real_banter` for two of her talking.
 
 ## Memory (#71)
 

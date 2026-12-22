@@ -24,7 +24,7 @@ use crate::ai::quota::pacific_date;
 use crate::db::Db;
 use crate::memory::{self, Memory};
 use crate::music::{player, wish};
-use crate::{Data, ai, pictures, pings, whitelist};
+use crate::{Data, ai, banter, pictures, pings, whitelist};
 
 /// The AI's personality: plain text, built into the bot. Edit `src/personality.txt` and rebuild to change it.
 pub const PERSONALITY: &str = include_str!("personality.txt");
@@ -37,12 +37,6 @@ const DISCORD_LIMIT: usize = 2000;
 pub const BURST_QUESTIONS: usize = 5;
 /// The window `BURST_QUESTIONS` counts over.
 pub const BURST_WINDOW_SECONDS: i64 = 60;
-
-/// Other bots get an answer too (#79), but at most this many a channel within `BOT_WINDOW_SECONDS`. Her answer doesn't
-/// ping them, which ends most exchanges after one; this stops a bot that keeps mentioning her anyway.
-pub const BOT_ANSWERS: usize = 3;
-/// The window `BOT_ANSWERS` counts over.
-pub const BOT_WINDOW_SECONDS: i64 = 600;
 
 /// Who wrote a message, as far as answering goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -290,7 +284,7 @@ pub fn line(message: &serenity::Message, bot_id: serenity::UserId) -> Line {
     }
 }
 
-/// When each person asked their recent questions (or each channel had its answers to bots).
+/// When each person asked their recent questions (at most `BURST_QUESTIONS` kept each).
 #[derive(Debug, Default)]
 pub struct Cooldowns {
     asked: Mutex<HashMap<u64, VecDeque<DateTime<Utc>>>>,
@@ -300,22 +294,13 @@ impl Cooldowns {
     /// Lets `user` ask now and counts the question, or returns how many whole seconds until they may ask again.
     /// A refused question isn't counted.
     pub fn take(&self, user: u64, now: DateTime<Utc>) -> Result<(), i64> {
-        self.take_of(user, now, BURST_QUESTIONS, BURST_WINDOW_SECONDS)
-    }
-
-    /// Like [`Self::take`], for an answer to a bot in `channel`.
-    pub fn take_for_bot(&self, channel: u64, now: DateTime<Utc>) -> Result<(), i64> {
-        self.take_of(channel, now, BOT_ANSWERS, BOT_WINDOW_SECONDS)
-    }
-
-    fn take_of(&self, user: u64, now: DateTime<Utc>, most: usize, seconds: i64) -> Result<(), i64> {
-        let window = Duration::seconds(seconds);
+        let window = Duration::seconds(BURST_WINDOW_SECONDS);
         let mut asked = self.asked.lock().expect("cooldown lock");
         let times = asked.entry(user).or_default();
         while times.front().is_some_and(|&at| now - at >= window) {
             times.pop_front();
         }
-        if times.len() >= most {
+        if times.len() >= BURST_QUESTIONS {
             let ready_at = times[0] + window;
             // Rounded up, so "wait 0 seconds" never shows.
             return Err(((ready_at - now).num_milliseconds() + 999) / 1000);
@@ -373,9 +358,16 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
         .map(|user| (user.id.get(), user.display_name().to_owned()))
         .collect();
     let now = Utc::now();
-    if from_bot && data.bot_answers.take_for_bot(message.channel_id.get(), now).is_err() {
-        return Ok(()); // quietly: "Slow down!" would be one more message for it to answer
-    }
+    let channel = message.channel_id.get();
+    // A person set the other bot off if its message answers one of theirs.
+    let fresh = replied.is_some_and(|m| !m.author.bot);
+    let turn = match from_bot {
+        true => match data.exchanges.answer(channel, fresh, now) {
+            Some(turn) => turn,
+            None => return Ok(()), // she's said enough
+        },
+        false => 0,
+    };
     let route = with_bare_mention(route(&message.content, bot_id.get(), &mentioned), has_something);
     // "Forget everything about me" is done here, not by the AI, so it works even when the AI is out of usage.
     if let (Route::Ask(question), Some(guild)) = (&route, message.guild_id)
@@ -391,7 +383,7 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                 memory::TROUBLE
             }
         };
-        return send(ctx, message, text, Some(&[])).await;
+        return send(ctx, message, text, true, &[]).await;
     }
     let mut pinged = Vec::new();
     let reply = match route {
@@ -405,7 +397,7 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
         Route::Empty => "Mention me with a message and I'll answer!".to_owned(),
         Route::Ask(question) => match (
             &data.ai,
-            // Bots have their own limit, above.
+            // Bots have their own limit, above (src/banter.rs).
             if from_bot {
                 Ok(())
             } else {
@@ -475,9 +467,20 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                     prompt = pictures::with_profile_pictures(prompt, &whose);
                 }
                 // In a server she can also queue music she's asked for (src/music/wish.rs).
-                // A bot only gets talk: no music, whitelist, memory or pings.
+                let prompt = if from_bot {
+                    tokio::time::sleep(banter::PAUSE).await;
+                    banter::with_banter(&prompt, message.author.display_name(), turn)
+                } else {
+                    prompt
+                };
+                // A bot only gets talk: no music, whitelist, memory or other pings.
                 let answer = match message.guild_id.filter(|_| !from_bot) {
                     None => match ai.try_ask_about(PERSONALITY, &prompt, &shown, now).await {
+                        // Named in the text, or it wouldn't hear (`hears`).
+                        Ok(answer) if from_bot => {
+                            pinged = vec![message.author.id.get()];
+                            format!("<@{}> {answer}", message.author.id)
+                        }
                         Ok(answer) => answer,
                         Err(_) if from_bot => return Ok(()),
                         Err(why) => why,
@@ -485,14 +488,19 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                     Some(guild) => {
                         let near: Vec<&serenity::Message> =
                             [message].into_iter().chain(replied).chain(&messages).collect();
+                        let people = pings::people(ctx, guild, &near);
+                        let bots: Vec<u64> = people.iter().filter(|p| p.bot).map(|p| p.id).collect();
                         let asked = Asked {
                             question: &question,
                             prompt: &prompt,
                             shown: &shown,
-                            people: pings::people(ctx, guild, &near),
+                            people,
                         };
                         match answer_in_server(ctx, message, data, ai, guild, asked, now).await {
                             Ok((answer, who)) => {
+                                if who.iter().any(|id| bots.contains(id)) {
+                                    data.exchanges.opened(channel, now);
+                                }
                                 pinged = who;
                                 answer
                             }
@@ -505,7 +513,7 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
             }
         },
     };
-    send(ctx, message, &reply, (!from_bot).then_some(&pinged)).await
+    send(ctx, message, &reply, !from_bot, &pinged).await
 }
 
 /// The names and links of the profile pictures a question is about, or `None` if it isn't about any.
@@ -625,17 +633,17 @@ async fn answer_in_server(
     Ok((text, pinged))
 }
 
-/// Replies to their message. It may ping the asker and `pinged`, but nobody else, whatever the AI writes. `None` pings
-/// nobody at all: for another bot, so two bots can't go on answering each other.
+/// Replies to their message. It may ping `pinged`, and the asker if `ping_asker`, but nobody else, whatever the AI writes.
 async fn send(
     ctx: &serenity::Context,
     message: &serenity::Message,
     reply: &str,
-    pinged: Option<&[u64]>,
+    ping_asker: bool,
+    pinged: &[u64],
 ) -> serenity::Result<()> {
     let allowed = serenity::CreateAllowedMentions::new()
-        .replied_user(pinged.is_some())
-        .users(pinged.unwrap_or_default().iter().copied().map(serenity::UserId::new));
+        .replied_user(ping_asker)
+        .users(pinged.iter().copied().map(serenity::UserId::new));
     let reply = serenity::CreateMessage::new()
         .content(fit_discord(reply))
         .reference_message(message)
@@ -706,18 +714,6 @@ mod tests {
         );
         assert!(!hears(From::Nobody, true, true));
         assert!(names("hey <@!111>", BOT) && names("<@111>", BOT) && !names("<@1112>", BOT));
-    }
-
-    #[test]
-    fn a_channel_gets_only_a_few_answers_to_bots() {
-        let answers = Cooldowns::default();
-        let start = utc(NOW);
-        for _ in 0..BOT_ANSWERS {
-            assert_eq!(answers.take_for_bot(1, start), Ok(()));
-        }
-        assert!(answers.take_for_bot(1, start + Duration::seconds(599)).is_err());
-        assert_eq!(answers.take_for_bot(2, start), Ok(()), "another channel");
-        assert_eq!(answers.take_for_bot(1, start + Duration::seconds(600)), Ok(()));
     }
 
     #[test]

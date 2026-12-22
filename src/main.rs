@@ -1,6 +1,7 @@
 //! The bot: reads its settings, registers the slash commands and connects to Discord.
 
 mod ai;
+mod banter;
 mod commands;
 mod config;
 mod db;
@@ -40,8 +41,8 @@ pub struct Data {
     pub db: db::Db,
     /// Each person's wait between questions to the AI.
     pub cooldowns: mentions::Cooldowns,
-    /// How often each channel had an answer to another bot (`mentions::BOT_ANSWERS`).
-    pub bot_answers: mentions::Cooldowns,
+    /// Her exchanges with other bots.
+    pub exchanges: banter::Exchanges,
     /// Music in voice channels (`src/music/`).
     pub music: Arc<music::player::Music>,
 }
@@ -138,7 +139,7 @@ async fn main() {
                     ai,
                     db,
                     cooldowns: Default::default(),
-                    bot_answers: Default::default(),
+                    exchanges: Default::default(),
                     music,
                 })
             })
