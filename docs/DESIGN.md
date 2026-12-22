@@ -215,6 +215,29 @@ one of her answers shows her the pictures that answer was about, if that message
 - **The pictures go to Google**, like the question. They're never stored by the bot.
 - Checking a change: `PICTURE=some.png cargo test real_picture -- --ignored --nocapture`.
 
+## Images from the web (#81)
+
+`src/images/`: `/img red apples`, or "@bot show me a picture of apples" in a server, posts one picture with ◀ ▶ buttons
+through up to 20. Matt's idea (Dec 21): free, and no card needed to sign up.
+
+- **Where from:** Google Images through SerpApi, with a key (`SERPAPI_KEY`; its free plan is 250 searches a
+  month). Without one, or when SerpApi fails or runs out, Openverse: no key, but openly licensed photos only and 10
+  searches a day from one address. Google's own search API takes no new users and ends Jan 1 2027; Wikimedia Commons
+  refused most searches when tried.
+- **One search a request:** scrolling costs nothing, and fewer pictures would save nothing. A search takes SerpApi 1 to
+  7 s; its light engine is usually faster than the full one, at the same price. `/img` waits 5 s between searches;
+  mentions have their own limit.
+- **How she knows:** a hidden `IMAGE:` line in the AI's answer, like `PLAY:` for music, so no extra Gemini request.
+  Check a change with `cargo test real_picture_requests -- --ignored --nocapture`.
+- **Adult pictures** are filtered by both services, always, and the AI is told to turn such requests down.
+- **Pictures that don't load:** many sites refuse to have theirs shown elsewhere. Before showing one the bot asks its site
+  for it, and shows the search's small copy if that fails.
+- **Those links can lead anywhere**, and the bot runs in Nathan's home network, so that check only talks to public
+  addresses, over https, redirects included (`Public` in `search.rs`).
+- **Replies to the pictures don't summon her** (Matt, Dec 21), like replies to link posts, unless they @-mention her. Then
+  she sees the picture that's showing. The message is recognised by the line under the picture (`is_footer`).
+- **The buttons** work for anyone, for the last 200 searches, until the bot restarts.
+
 ## Pings (#79)
 
 `src/pings.rs`: asked to ("ping Matt, dinner's ready"), she pings people and other bots in the server. The AI writes

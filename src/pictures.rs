@@ -37,6 +37,11 @@ pub fn links(attachments: &[serenity::Attachment]) -> Vec<String> {
         .collect()
 }
 
+/// The link to an embed's picture, through the same proxy.
+pub fn embedded(picture: &serenity::EmbedImage) -> Option<String> {
+    Some(smaller(picture.proxy_url.as_deref()?, picture.width?, picture.height?))
+}
+
 /// The proxy's link to a still WebP of the picture, no larger than [`LONGEST_SIDE`].
 fn smaller(link: &str, width: u32, height: u32) -> String {
     let longest = width.max(height).max(1);

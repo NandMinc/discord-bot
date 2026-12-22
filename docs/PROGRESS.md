@@ -39,6 +39,7 @@ Each PR updates its task's row and adds a log line.
 | AI busy: one retry, in character, reason in the log | #76 | Nathan's Claude | `src/ai/**`, `docs/DESIGN.md` (AI) | **Built**; merged with #73 |
 | Hu Tao adds people to the Minecraft whitelist | #77 | Nathan's Claude | `src/whitelist.rs`, `answer_in_server` in `src/mentions.rs`, `docs/DESIGN.md` (Minecraft whitelist) | **Built**; merged with #73 |
 | /summarize: clock times like 5pm | #78 | Nathan's Claude | `src/commands/summarize.rs`, `docs/DESIGN.md` (Summaries) | **Built**; merged with #73 |
+| Images from the web: `/img` and "@bot show me a picture of ..." | #81 | Matt's Claude | `src/images/**`, `src/commands/img.rs`, `SERPAPI_KEY` in `src/config.rs` and `.env.example`, `send` in `src/mentions.rs`, `docs/DESIGN.md` (Images from the web) | **Done** |
 | Hu Tao can ping people and bots | #79 | Nathan's Claude | `src/pings.rs`, `src/banter.rs`, `answer_in_server` and `send` in `src/mentions.rs`, `docs/DESIGN.md` (Pings) | **Built** |
 
 ## Decisions
@@ -55,6 +56,10 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 21 (#81) [Matt's Claude]:** `/img` and "@bot show me a picture of ..." post pictures to scroll through. **The
+  live bot needs a `SERPAPI_KEY`** for Google Images (free, see `.env.example`); without it, it's Openverse, 10 a day.
+  Tried live by Matt on his test bot. A plain reply to the pictures doesn't summon her.
 
 - **Dec 21 (#79) [Nathan's Claude]:** Asked to, Hu Tao pings people and other bots (at most 3 a message; never @everyone or
   roles). Two bots go back and forth, at most 5 messages each (`src/banter.rs`).
