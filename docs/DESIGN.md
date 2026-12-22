@@ -147,6 +147,8 @@ and vx/dd/ee/instagramez were down or gave no video. A better file would need In
 - **Model:** `GEMINI_MODEL`, default `gemini-3.5-flash-lite`, at the model's own thinking default. Measured Dec 16
   with the real personality: Flash-Lite about 2 s a reply; gemini-3.6-flash 24 to 170 s on the free tier even with
   thinking off (Google's queue, not thinking), past the bot's 60 s timeout.
+- **Blocked by Google's filter** (#87): she says so in character, and with a picture sent along, suggests asking without
+  it. The log has Google's reason and the number of pictures, never the question.
 - **Out of usage:** Gemini's daily quota resets at midnight Pacific. When a 429 names the daily quota, the bot (as
   Hu Tao) says good night for the day, with the reset time (a Discord timestamp, shown in each reader's own zone) and makes
   no more calls until then. A 5xx (Google overloaded) is retried once after 2 s, which
@@ -436,6 +438,12 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
   block the server's address or break it at any time.
 - **Nobody is signed in**, to either. Private playlists and age-restricted songs don't work. Please don't add an
   account's cookies: they're the keys to a whole Google account, and YouTube may suspend it.
+- **The album version, not the music video** (#83): videos can have breaks and intros, and their own loudness. A name
+  is looked for on YouTube Music's songs and on YouTube at once, and the song is taken when it's what was typed (all the
+  words are in its names, or YouTube's first answer is a video of it) and no other version was asked for ("live",
+  "remix", "1 hour"). Otherwise it's YouTube's first answer, as before. Spotify songs work the same, by name, artist,
+  version and length. A YouTube link plays exactly that video. The rules: `is_asked` and `is_same` in `src/music/mod.rs`.
+  It adds one lookup, about 2 s, to `/play` with a name.
 - **Spotify links** are read from Spotify's public embed page, since its API needs a Premium owner.
 - **Which upload:** the first of five search results within 5 s of the song's length, or else the closest. YouTube's
   first answer is often a TV performance.

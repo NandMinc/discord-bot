@@ -36,8 +36,9 @@ pub fn request_body(system: &str, prompt: &str, pictures: &[Picture]) -> Value {
 /// The answer's text from a successful response: the first candidate's text parts, skipping any thought parts.
 pub fn parse_reply(body: &str) -> Result<String, AiError> {
     let body: Value = serde_json::from_str(body).map_err(|e| AiError::Failed(format!("unreadable reply: {e}")))?;
-    if body["promptFeedback"]["blockReason"].is_string() {
-        return Err(AiError::Blocked);
+    let feedback = &body["promptFeedback"];
+    if let Some(reason) = feedback["blockReason"].as_str() {
+        return Err(AiError::Blocked(blocked("the question", reason, feedback)));
     }
     let candidate = &body["candidates"][0];
     let text: String = candidate["content"]["parts"]
@@ -52,9 +53,21 @@ pub fn parse_reply(body: &str) -> Result<String, AiError> {
         return Ok(text.to_owned());
     }
     match candidate["finishReason"].as_str() {
-        Some("SAFETY" | "PROHIBITED_CONTENT" | "BLOCKLIST" | "SPII" | "RECITATION") => Err(AiError::Blocked),
+        Some(reason @ ("SAFETY" | "PROHIBITED_CONTENT" | "BLOCKLIST" | "SPII" | "RECITATION")) => {
+            Err(AiError::Blocked(blocked("the answer", reason, candidate)))
+        }
         _ => Err(AiError::Empty),
     }
+}
+
+/// Why Google blocked `what`, for the log: its reason, and the topics it was worried about.
+fn blocked(what: &str, reason: &str, from: &Value) -> String {
+    let ratings = from["safetyRatings"].as_array().map_or(&[][..], Vec::as_slice);
+    let worries = ratings.iter().filter_map(|rating| {
+        let (topic, odds) = (rating["category"].as_str()?, rating["probability"].as_str()?);
+        (odds != "NEGLIGIBLE").then(|| format!(", {topic} {odds}"))
+    });
+    format!("{what}: {reason}{}", worries.collect::<String>())
 }
 
 /// Sorts a failed response by what the user should be told. Google doesn't document the body of a 429 for this
@@ -178,11 +191,16 @@ mod tests {
     fn a_blocked_prompt_or_answer_is_blocked() {
         assert_eq!(
             parse_reply(r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#),
-            Err(AiError::Blocked)
+            Err(AiError::Blocked("the question: SAFETY".into()))
         );
+        let rated = r#"{"promptFeedback":{"blockReason":"SAFETY","safetyRatings":[
+            {"category":"HARM_CATEGORY_HARASSMENT","probability":"NEGLIGIBLE"},
+            {"category":"HARM_CATEGORY_SEXUALLY_EXPLICIT","probability":"HIGH"}]}}"#;
+        let why = "the question: SAFETY, HARM_CATEGORY_SEXUALLY_EXPLICIT HIGH";
+        assert_eq!(parse_reply(rated), Err(AiError::Blocked(why.into())));
         assert_eq!(
             parse_reply(r#"{"candidates":[{"finishReason":"SAFETY"}]}"#),
-            Err(AiError::Blocked)
+            Err(AiError::Blocked("the answer: SAFETY".into()))
         );
     }
 
