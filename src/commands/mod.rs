@@ -11,6 +11,7 @@ mod roles;
 mod roll;
 mod summarize;
 mod time;
+mod timezone;
 
 use crate::{Data, Error};
 
@@ -34,6 +35,7 @@ pub fn all() -> Vec<poise::Command<Data, Error>> {
         roll::roll_command(),
         summarize::summarize(),
         time::time(),
+        timezone::timezone(),
     ]
 }
 

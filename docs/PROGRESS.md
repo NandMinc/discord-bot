@@ -45,6 +45,7 @@ Each PR updates its task's row and adds a log line.
 | AI: a blocked question is answered in character, reason in the log | #87 | Nathan's Claude | `src/ai/**`, `docs/DESIGN.md` (AI) | **Built**; merged with #83 |
 | Music: songs about equally loud, and 20% louder | #85 | Matt's Claude | `src/music/loudness.rs`, `Preamp` in `src/music/eq.txt` and `phonk.txt`, `docs/DESIGN.md` (Music) | **Built**; Matt tries the level |
 | What time is it: `/time [place]` and "@bot what time is it in Morocco?" | #90 | Matt's Claude | `src/time.rs`, `src/commands/time.rs`, their lines in `src/commands/mod.rs` and `src/main.rs`, `server_instructions` and `OWN_WORDS` in `src/mentions.rs`, `chrono-tz` in `Cargo.toml`, `docs/DESIGN.md` | **Built** (not yet tried live) |
+| Time zones per person: `/timezone`, and announced times in everyone's own zone | #92 | Matt's Claude | `src/time.rs`, `src/commands/time.rs`, `src/commands/timezone.rs`, their lines in `src/commands/mod.rs`, migration 6 in `src/db/mod.rs`, the `fill` call in `src/mentions.rs`, `docs/DESIGN.md` | **Built** (not yet tried live) |
 | AI: she repeats the examples from her instructions | #88 | Nathan's Claude | the examples in every `INSTRUCTIONS`, `server_instructions` in `src/mentions.rs`, `docs/DESIGN.md` (AI) | **Built** |
 
 ## Decisions
@@ -61,6 +62,10 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 22 (#92) [Matt's Claude]:** `/timezone Calgary` saves your zone (migration 6). "What time is it?" and `/time`
+  use it, Vancouver otherwise. Announced times ("league at 6pm") become Discord timestamps on a hidden `AT:` line, so
+  each reader sees their own time; answers about another place add your own time.
 
 - **Dec 22 (#90) [Matt's Claude]:** `/time [place]` and "@bot what time is it in Morocco?", in her voice. She names the
   zone on a hidden `TIME:` line and the bot fills in the time (`chrono-tz`, new dependency), so it's never guessed.

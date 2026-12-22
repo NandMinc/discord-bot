@@ -24,6 +24,8 @@ const MIGRATIONS: &[&str] = &[
     crate::music::session::MIGRATION,
     // 5: what the AI remembers about people and servers (#71).
     crate::memory::MIGRATION,
+    // 6: each person's time zone (#92).
+    crate::time::MIGRATION,
 ];
 
 /// A handle to the database, cheap to clone.
