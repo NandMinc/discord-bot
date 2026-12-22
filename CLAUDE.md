@@ -64,6 +64,7 @@ and what's still open: `docs/DESIGN.md`. The repo tooling (the claim script) sta
   `src/db/`: the SQLite storage and its migrations. `src/roles/`: reaction roles (the rules in `mod.rs`, the
   Discord calls in `discord.rs`).
   `src/mentions.rs`: what happens when the bot is @-mentioned; `src/personality.txt`: the AI's character.
+  `src/memory/`: what she remembers about people and the server.
   `src/x/`: fixing X links and the Translate button.
   `src/music/`: music in calls (the rules in `mod.rs`, finding songs in `lookup.rs`, ducking in `duck.rs`,
   the Discord side in `player.rs`).

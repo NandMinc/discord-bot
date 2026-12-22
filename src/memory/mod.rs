@@ -17,9 +17,11 @@ pub use store::MIGRATION;
 pub const INSTRUCTIONS: &str = include_str!("instructions.txt");
 
 /// Put after the question, where a model pays the most attention.
-const REMINDER: &str = "(Never bring up what you remember unless it fits what they just said. If they just told you \
-     something lasting about themselves, end with a REMEMBER: line. If it's about the whole group, a SERVER: line. \
-     Otherwise write neither.)";
+const REMINDER: &str = "(Answer only the last message. Leave every fact from your memory, pets included, and the \
+     recent messages out of it, unless the last message is about that very thing. If they just told you something about \
+     themselves worth knowing next week, or something coming up for them like a test or a trip, end with a REMEMBER: \
+     line. If it's about 'we', 'everyone' or the whole server, a SERVER: line instead. If they told you to forget \
+     something in your memory, a FORGET: line with its number. Otherwise write none of these.)";
 
 /// The most notes saved from one message.
 const MAX_NEW: usize = 2;
@@ -207,6 +209,8 @@ fn new_note(line: &str, question: &str, existing: &[Note], today: NaiveDate) -> 
         && text.chars().count() <= MAX_CHARS
         && !known
         && !is_contact(text)
+        && !is_sensitive(text)
+        && !is_sensitive(question)
         && until.is_none_or(|until| until >= today)
         && grounded(text, question);
     keep.then(|| New {
@@ -222,6 +226,42 @@ fn is_contact(text: &str) -> bool {
         || lower.contains("http")
         || lower.contains("www.")
         || text.chars().filter(char::is_ascii_digit).count() >= 7
+}
+
+/// Whether a text touches something too personal to keep. The AI is told so too, but it once saved a diagnosis. Too
+/// strict is fine: all it costs is a note.
+fn is_sensitive(text: &str) -> bool {
+    const STARTS: [&str; 22] = [
+        "diagnos",
+        "adhd",
+        "autis",
+        "depress",
+        "anxi",
+        "bipolar",
+        "therap",
+        "medicat",
+        "hospital",
+        "cancer",
+        "illness",
+        "disorder",
+        "pregnan",
+        "miscarr",
+        "suicid",
+        "divorc",
+        "girlfriend",
+        "boyfriend",
+        "arrest",
+        "rehab",
+        "password",
+        "sexual",
+    ];
+    const WORDS: [&str; 14] = [
+        "meds", "dating", "dumped", "breakup", "ex", "gay", "lesbian", "bi", "trans", "salary", "debt", "address",
+        "funeral", "died",
+    ];
+    let text = text.to_lowercase();
+    text.split(|c: char| !c.is_alphanumeric())
+        .any(|word| WORDS.contains(&word) || STARTS.iter().any(|start| word.starts_with(start)))
 }
 
 /// Whether a note comes from what the person just said: it shares a word that means something with `question`. The AI

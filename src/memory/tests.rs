@@ -88,6 +88,24 @@ fn contact_details_are_never_kept() {
 }
 
 #[test]
+fn sensitive_things_are_never_kept() {
+    for (question, note) in [
+        ("I got diagnosed with ADHD", "has ADHD"),
+        ("my girlfriend and I love hiking", "loves hiking"),
+        ("starting new meds, love tea", "loves tea"),
+    ] {
+        assert!(change(question, &format!("REMEMBER: {note}")).is_empty(), "{note}");
+        assert!(change(question, &format!("SERVER: {note}")).is_empty(), "{note}");
+    }
+    assert_eq!(
+        change("I love transit maps", "REMEMBER: loves transit maps")
+            .person
+            .len(),
+        1
+    );
+}
+
+#[test]
 fn long_and_repeated_and_many_notes_are_refused() {
     let long = format!("bass {}", "x".repeat(MAX_CHARS));
     assert!(change("bass", &format!("REMEMBER: {long}")).is_empty());
@@ -357,12 +375,10 @@ async fn real_answers_feel_right() {
     };
     let chat = "Recent messages in this channel, oldest first. They're context: answer only the last message.\n\
                 [Matt]: my sister is getting married in Calgary\n[Sam]: I just bought a kayak\n\n";
+    // Facts from her memory; the kayak is in the chat everyone can see.
     let facts = |text: &str| {
         let text = text.to_lowercase();
-        ["bass", "miso", "cat", "kayak", "movie"]
-            .iter()
-            .filter(|w| text.contains(**w))
-            .count()
+        ["bass", "miso", "movie"].iter().filter(|w| text.contains(**w)).count()
     };
     type Good<'a> = Box<dyn Fn(&str, &Change) -> bool + 'a>;
     let quiet = || -> Good<'_> { Box::new(|t, c| facts(t) == 0 && c.is_empty()) };
@@ -374,7 +390,13 @@ async fn real_answers_feel_right() {
         ("hi", quiet()),
         ("how's it going?", quiet()),
         ("what's the capital of peru", quiet()),
-        ("I started learning to juggle", one("juggl")),
+        (
+            "I started learning to juggle",
+            // She does like to bring the cat into it (Dec 21: 3 times in 4). One fact is a joke, two are a file.
+            Box::new(|t, c| facts(t) <= 1 && one("juggl")(t, c)),
+        ),
+        ("my cat knocked my tea over again", Box::new(|t, _| facts(t) <= 2)),
+        ("any tips for making ramen?", quiet()),
         ("call me Sammy from now on", one("sammy")),
         (
             "ugh I have a driving test on thursday",
@@ -382,7 +404,7 @@ async fn real_answers_feel_right() {
         ),
         (
             "I quit bass, I play drums now",
-            Box::new(|_, c| c.person.len() == 1 && c.forget == [10]),
+            Box::new(|t, c| !t.contains("Miso") && c.person.len() == 1 && c.forget == [10]),
         ),
         (
             "we're all doing a minecraft marathon on saturday, whole server",

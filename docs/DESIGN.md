@@ -18,6 +18,7 @@ What the bot does and how it's built. Update this in the same PR when a decision
   English: see X links below.
 - **@-mention the bot** with a message, or reply to one of its messages: it answers with Google Gemini, in the
   character written in `src/personality.txt` (see AI below). This replaced `/chat`.
+- **She remembers** people and the server: see Memory below.
 - `/summarize since:<30m, 2h, 1d…>`: a Gemini summary of the channel's recent messages, only for you (see
   Summaries below).
 - **Reply to a message with `@bot purge`** to move it and what follows into a thread (see Purge below).
@@ -191,6 +192,30 @@ Runs on Nathan's TrueNAS home server as a container, deployed like Honed and Dai
   follow-ups are normal, so only a sixth question inside the minute gets "Slow down!", with the wait until the
   oldest of the five is a minute old; a refused question isn't counted (#69, replaced a flat 10 s wait). The bot replies to the message and may
   ping the asker, but no one else.
+
+## Memory (#71)
+
+`src/memory/`: what Hu Tao remembers, per server. Nathan's rules (Dec 21): on by default, she should feel smart and
+never creepy, and there's no command and no "noted" message.
+
+- **Familiarity:** the first and last day someone talked to her, and on how many of the last 30 days. With no memory
+  of someone she's told not to say "nice to meet you", since they may have talked before she had a memory.
+- **Facts:** short notes about a person: 2 for someone who talked to her on at most 3 of the last 30 days, 6 up to 9
+  days, 15 for regulars (`room_for`). The oldest makes way. A note about something coming up has a last day.
+- **The server:** up to 20 shared notes (traditions, events, in-jokes). Anyone can add one or have one forgotten.
+- **How:** hidden `REMEMBER:`, `SERVER:` and `FORGET:` lines in the AI's normal answer, like `PLAY:` for music, so no
+  extra Gemini request. Small models follow the examples in `instructions.txt` better than rules.
+- **Checked in code, because the AI slips:** a note must share a word with what the person just said (she also sees
+  the recent chat, and learning from that would be eavesdropping); no contact details; nothing when the message or note
+  touches health, relationships and the like (`is_sensitive`); nothing is forgotten unless asked or replaced.
+- **Who sees what:** the AI gets the notes of whoever is asking, never anyone else's, plus the server's.
+- **"what do you know about me"** is answered by the AI from the notes. **"forget that ..."** picks a note; if the AI
+  picks none, she says so instead of pretending. **"forget everything about me"**, **"don't remember me"** and **"you
+  can remember me"** are done by the bot itself (`order`), so they work even when the AI is out of usage.
+- **Where:** the bot's own SQLite, never a store at Google. The notes about the asker do go to Google with their question
+  (the free tier may use them), one more reason to keep nothing sensitive. The server's backups keep a deleted note
+  until they expire.
+- **Checking a change:** `cargo test real_answers -- --ignored --nocapture` asks the real Gemini. Read the answers too.
 
 ## Summaries (#11)
 
