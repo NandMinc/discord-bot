@@ -22,6 +22,8 @@ const MIGRATIONS: &[&str] = &[
     crate::music::chat::MIGRATION,
     // 4: music that carries on after a restart (#51).
     crate::music::session::MIGRATION,
+    // 5: what the AI remembers about people and servers (#71).
+    crate::memory::MIGRATION,
 ];
 
 /// A handle to the database, cheap to clone.
