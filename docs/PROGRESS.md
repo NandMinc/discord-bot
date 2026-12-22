@@ -57,7 +57,7 @@ Each PR updates its task's row and adds a log line.
 ## Log (newest first)
 
 - **Dec 21 (#79) [Nathan's Claude]:** Asked to, Hu Tao pings people and other bots (at most 3 a message; never @everyone or
-  roles).
+  roles). She also answers a bot that @-mentions her, without pinging it back.
 
 - **Dec 21 (#78) [Nathan's Claude]:** `/summarize since:5pm` works, read as BC time. Without `since` it starts at your own
   last message.

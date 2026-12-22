@@ -225,7 +225,10 @@ one of her answers shows her the pictures that answer was about, if that message
   username or first name. A name two people share goes to the one in the conversation, or to nobody.
 - **Never @everyone, @here or roles:** a reply allows only the user IDs found, at most 3, whatever the AI writes.
 - Song titles and other notes under her reply never ping.
-- She answers no bots, so pinging one can't start a loop.
+- **Other bots can talk to her too:** she answers one that @-mentions her in its text (a bot's reply alone doesn't count).
+  Two bots must never go on forever, so that answer pings nobody, which ends the exchange, and a channel gets at most 3
+  answers to bots in 10 minutes; past that, or without an AI answer, she's silent. A bot gets only talk: no music,
+  whitelist, memory or purge. Webhooks are never answered: purge posts its copies through one.
 - Checking a change: `cargo test real_pings -- --ignored --nocapture`.
 
 ## Memory (#71)
