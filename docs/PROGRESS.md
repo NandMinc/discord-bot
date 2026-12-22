@@ -41,6 +41,7 @@ Each PR updates its task's row and adds a log line.
 | /summarize: clock times like 5pm | #78 | Nathan's Claude | `src/commands/summarize.rs`, `docs/DESIGN.md` (Summaries) | **Built**; merged with #73 |
 | Images from the web: `/img` and "@bot show me a picture of ..." | #81 | Matt's Claude | `src/images/**`, `src/commands/img.rs`, `SERPAPI_KEY` in `src/config.rs` and `.env.example`, `send` in `src/mentions.rs`, `docs/DESIGN.md` (Images from the web) | **Done** |
 | Hu Tao can ping people and bots | #79 | Nathan's Claude | `src/pings.rs`, `src/banter.rs`, `answer_in_server` and `send` in `src/mentions.rs`, `docs/DESIGN.md` (Pings) | **Built** |
+| Music: songs about equally loud, and 20% louder | #85 | Matt's Claude | `src/music/loudness.rs`, `Preamp` in `src/music/eq.txt` and `phonk.txt`, `docs/DESIGN.md` (Music) | **Built**; Matt tries the level |
 
 ## Decisions
 
@@ -56,6 +57,9 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 21 (#85) [Matt's Claude]:** Songs play about equally loud (`src/music/loudness.rs`), and music is 20% louder
+  (`Preamp` in `eq.txt` and `phonk.txt`). Matt's request.
 
 - **Dec 21 (#81) [Matt's Claude]:** `/img` and "@bot show me a picture of ..." post pictures to scroll through. **The
   live bot needs a `SERPAPI_KEY`** for Google Images (free, see `.env.example`); without it, it's Openverse, 10 a day.

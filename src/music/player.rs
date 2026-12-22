@@ -23,6 +23,7 @@ use super::duck::{self, Ducker};
 use super::eq::{self, Preset, Sound};
 use super::follow::{self, Change, Follow, Heard};
 use super::lookup::{Audio, Lookup};
+use super::loudness;
 use super::position;
 use super::session::{self, Session};
 use super::wish::{self, Wish};
@@ -658,8 +659,15 @@ fn fetch_early(music: &Arc<Music>, guild: GuildId) {
     server.early = Some(Early {
         song,
         since: Instant::now(),
-        audio: tokio::spawn(async move { shared.lookup.audio(&wanted).await }),
+        audio: tokio::spawn(async move { look_up(&shared, &wanted).await }),
     });
+}
+
+/// Finds a song's sound, and how loud to play it.
+async fn look_up(music: &Music, song: &Song) -> Result<Audio, String> {
+    let mut audio = music.lookup.audio(song).await?;
+    audio.gain = loudness::gain(&music.stream, &audio).await;
+    Ok(audio)
 }
 
 /// Where to get a song's sound: from a moment ago (⏮), fetched early, or now.
@@ -675,7 +683,7 @@ async fn audio(music: &Music, guild: GuildId, song: &Song) -> Result<Audio, Stri
     };
     let (since, audio) = match early.filter(|e| e.song == *song && e.since.elapsed() < FRESH) {
         Some(early) => (early.since, early.audio.await.map_err(|e| e.to_string())??),
-        None => (Instant::now(), music.lookup.audio(song).await?),
+        None => (Instant::now(), look_up(music, song).await?),
     };
     if let Some(server) = music.servers().get_mut(&guild) {
         server.fetched.push_back((song.clone(), since, audio.clone()));
@@ -720,8 +728,9 @@ fn play(
         let Some(sound) = music.servers().get(&guild).map(|s| s.sound.clone()) else {
             return; // stopped in the meantime
         };
+        let gain = audio.gain;
         let (source, began) = source(&music, guild, &song, audio).await;
-        let tuned = match eq::tune(source, sound).await {
+        let tuned = match eq::tune(source, sound, gain).await {
             Ok(tuned) => tuned,
             Err(e) => {
                 eprintln!("music: couldn't open {}: {e}", song.title);

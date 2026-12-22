@@ -1,6 +1,6 @@
 # `/eq phonk`: far too much bass, for now and then. The same format as eq.txt.
 
-Preamp: -32.1 dB
+Preamp: -29.5 dB
 Filter 1: ON LSC Fc 120 Hz Gain 18.0 dB Q 0.7
 Filter 2: ON PK Fc 240 Hz Gain 3.0 dB Q 0.8
 Filter 3: ON PK Fc 550 Hz Gain 1.0 dB Q 1.0

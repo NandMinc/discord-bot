@@ -50,6 +50,8 @@ pub struct Audio {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub size: Option<u64>,
+    /// How much to turn it up, in dB, to be about as loud as other songs (`loudness.rs`).
+    pub gain: f64,
 }
 
 pub struct Lookup {
@@ -266,6 +268,7 @@ fn audio(json: &Value) -> Option<Audio> {
             .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
             .collect(),
         size: json["filesize"].as_u64(),
+        gain: 0.0, // not measured yet
     })
 }
 
@@ -459,7 +462,7 @@ mod tests {
             let open = crate::music::position::open(&client, &audio.url, &headers, wanted);
             let (input, starts) = open.await.unwrap();
             let sound = crate::music::eq::Sound::new(crate::music::eq::Preset::Tuned);
-            let mut input = crate::music::eq::tune(input, sound).await.unwrap();
+            let mut input = crate::music::eq::tune(input, sound, 0.0).await.unwrap();
             // The first packets: their own times say where this really is, and they must decode.
             let first = tokio::task::spawn_blocking(move || {
                 let parsed = input.parsed_mut().unwrap();
@@ -520,7 +523,8 @@ mod tests {
             assert!(found.songs.len() >= at_least);
             let audio = lookup.audio(first).await.unwrap();
             let sound = crate::music::eq::Sound::new(crate::music::eq::Preset::Tuned);
-            let ready = crate::music::eq::tune(crate::music::player::input(reqwest::Client::new(), audio), sound).await;
+            let ready =
+                crate::music::eq::tune(crate::music::player::input(reqwest::Client::new(), audio), sound, 0.0).await;
             assert!(ready.unwrap().is_playable(), "{first:?}");
         };
         tokio::join!(

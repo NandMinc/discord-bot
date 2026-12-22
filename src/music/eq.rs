@@ -366,15 +366,18 @@ impl Equalizer {
 struct Tuned {
     inner: Box<dyn Decoder>,
     sound: Sound,
+    /// How much louder this song is played than others, in dB (`loudness.rs`).
+    gain_db: f64,
     equalizer: Equalizer,
     out: AudioBuffer<f32>,
 }
 
 impl Tuned {
-    fn new(inner: Box<dyn Decoder>, sound: Sound) -> Self {
+    fn new(inner: Box<dyn Decoder>, sound: Sound, gain_db: f64) -> Self {
         Self {
             inner,
             sound,
+            gain_db,
             equalizer: Equalizer::default(),
             out: AudioBuffer::unused(),
         }
@@ -413,6 +416,7 @@ impl Decoder for Tuned {
         let equalizer = &mut self.equalizer;
         if equalizer.made_for != wanted || equalizer.rate != spec.rate || equalizer.channels.len() != channels {
             equalizer.set_up(&self.sound.get().tuning(), spec.rate, channels);
+            equalizer.gain *= 10f64.powf(self.gain_db / 20.0);
             equalizer.made_for = wanted;
         }
         for channel in 0..channels {
@@ -430,8 +434,8 @@ impl Decoder for Tuned {
     }
 }
 
-/// Opens a song and puts the equalizer on it.
-pub async fn tune(input: Input, sound: Sound) -> Result<Input, String> {
+/// Opens a song and puts the equalizer on it. `gain_db`: how much louder than usual to play it (`loudness.rs`).
+pub async fn tune(input: Input, sound: Sound, gain_db: f64) -> Result<Input, String> {
     let codecs = songbird::input::codecs::get_codec_registry();
     let mut input = input
         .make_playable_async(codecs, songbird::input::codecs::get_probe())
@@ -443,7 +447,7 @@ pub async fn tune(input: Input, sound: Sound) -> Result<Input, String> {
     let inner = codecs
         .make(&params, &DecoderOptions::default())
         .map_err(|e| e.to_string())?;
-    parsed.decoder = Box::new(Tuned::new(inner, sound));
+    parsed.decoder = Box::new(Tuned::new(inner, sound, gain_db));
     Ok(input)
 }
 
@@ -622,8 +626,8 @@ mod tests {
     #[test]
     fn a_preset_is_heard_at_once_and_only_in_its_server() {
         let (here, there) = (Sound::new(Preset::None), Sound::new(Preset::None));
-        let mut playing = Tuned::new(Tone::boxed(), here.clone());
-        let mut elsewhere = Tuned::new(Tone::boxed(), there);
+        let mut playing = Tuned::new(Tone::boxed(), here.clone(), 0.0);
+        let mut elsewhere = Tuned::new(Tone::boxed(), there, 0.0);
         let (none, other) = (bass(&mut playing), bass(&mut elsewhere));
         here.set(Preset::Tuned);
         let tuned = bass(&mut playing);
@@ -631,6 +635,18 @@ mod tests {
         let phonk = bass(&mut playing);
         assert!(tuned > none + 1.0 && phonk > tuned + 8.0, "{none} {tuned} {phonk}");
         assert!((bass(&mut elsewhere) - other).abs() < 0.1);
+    }
+
+    #[test]
+    fn a_song_keeps_its_own_gain_when_the_preset_changes() {
+        let sound = Sound::new(Preset::Tuned);
+        let mut usual = Tuned::new(Tone::boxed(), sound.clone(), 0.0);
+        let mut louder = Tuned::new(Tone::boxed(), sound.clone(), 6.0);
+        for preset in [Preset::Tuned, Preset::None, Preset::Phonk] {
+            sound.set(preset);
+            let more = bass(&mut louder) - bass(&mut usual);
+            assert!((more - 6.0).abs() < 0.1, "{preset:?}: {more}");
+        }
     }
 
     #[test]

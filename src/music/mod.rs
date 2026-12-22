@@ -9,6 +9,7 @@ pub mod duck;
 pub mod eq;
 pub mod follow;
 pub mod lookup;
+pub mod loudness;
 pub mod player;
 pub mod position;
 pub mod session;
