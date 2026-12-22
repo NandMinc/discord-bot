@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use poise::serenity_prelude::async_trait;
 use poise::serenity_prelude::futures::TryStreamExt;
+use poise::serenity_prelude::futures::future::try_join_all;
 use reqwest::header::{HeaderMap, RANGE};
 use songbird::input::{AsyncAdapterStream, AsyncMediaSource, AudioStream, AudioStreamError, Input, LiveInput};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, ReadBuf};
@@ -136,6 +137,27 @@ impl Index {
         let before = self.places.iter().filter(|(time, _)| *time <= wanted);
         before.max_by_key(|(time, _)| *time).copied()
     }
+
+    /// Where in the file `count` pieces of at least `length` are, spread evenly: their first byte and the one after their
+    /// last. Fewer for a short song, whose pieces would overlap.
+    fn spread(&self, count: u32, length: Duration) -> Vec<(u64, u64)> {
+        let end = self.places.last().map_or(Duration::ZERO, |(time, _)| *time);
+        let mut pieces: Vec<(u64, u64)> = Vec::new();
+        for i in 0..count {
+            // In the middle of each part, so not the very start or end: those fade.
+            let Some((time, from)) = self.before(end * (2 * i + 1) / (2 * count)) else {
+                continue;
+            };
+            let after = self.places.iter().find(|(t, _)| *t >= time + length);
+            let Some((_, to)) = after.or(self.places.last()).copied() else {
+                continue;
+            };
+            if to > from && pieces.last().is_none_or(|(_, last)| from >= *last) {
+                pieces.push((from, to));
+            }
+        }
+        pieces
+    }
 }
 
 /// The header, then the file from some place on.
@@ -220,13 +242,8 @@ impl AsyncMediaSource for Joined {
     }
 }
 
-/// Opens a song at `wanted`, or up to some seconds before it. Returns the time it really starts at.
-pub async fn open(
-    client: &reqwest::Client,
-    url: &str,
-    headers: &HeaderMap,
-    wanted: Duration,
-) -> Result<(Input, Duration), String> {
+/// A file's beginning, and what it says.
+async fn beginning(client: &reqwest::Client, url: &str, headers: &HeaderMap) -> Result<(Vec<u8>, Index), String> {
     let response = fetch(client, url, headers, format!("bytes=0-{}", HEAD - 1)).await?;
     let mut head = Vec::new();
     let mut beginning = body(response).take(HEAD);
@@ -235,6 +252,39 @@ pub async fn open(
         .map_err(|_| "the beginning took too long".to_owned())?
         .map_err(|e| e.to_string())?;
     let index = Index::read(&head).ok_or("it has no index")?;
+    Ok((head, index))
+}
+
+/// Short pieces from all over a song, each a small file of its own, to measure how loud it is (`loudness.rs`).
+pub async fn pieces(
+    client: &reqwest::Client,
+    url: &str,
+    headers: &HeaderMap,
+    count: u32,
+    length: Duration,
+) -> Result<Vec<Vec<u8>>, String> {
+    let (mut head, index) = beginning(client, url, headers).await?;
+    head.truncate(index.header);
+    let fetched = index.spread(count, length).into_iter().map(async |(from, to)| {
+        let response = fetch(client, url, headers, format!("bytes={from}-{}", to - 1)).await?;
+        let sound = response.bytes().await.map_err(|e| e.without_url().to_string())?;
+        Ok::<_, String>([head.as_slice(), &sound].concat())
+    });
+    let pieces: Vec<_> = try_join_all(fetched).await?;
+    if pieces.is_empty() {
+        return Err("it's too short".to_owned());
+    }
+    Ok(pieces)
+}
+
+/// Opens a song at `wanted`, or up to some seconds before it. Returns the time it really starts at.
+pub async fn open(
+    client: &reqwest::Client,
+    url: &str,
+    headers: &HeaderMap,
+    wanted: Duration,
+) -> Result<(Input, Duration), String> {
+    let (mut head, index) = beginning(client, url, headers).await?;
     let (time, place) = index.before(wanted).ok_or("that place isn't in the index")?;
     let response = fetch(client, url, headers, format!("bytes={place}-")).await?;
     head.truncate(index.header);
@@ -263,6 +313,23 @@ mod tests {
         out.extend((0x4000 | content.len() as u16).to_be_bytes());
         out.extend(content);
         out
+    }
+
+    #[test]
+    fn pieces_are_spread_over_the_song() {
+        let song = |seconds: u64| Index {
+            header: 0,
+            places: (0..=seconds / 10)
+                .map(|n| (Duration::from_secs(n * 10), 1000 + n * 100))
+                .collect(),
+        };
+        let piece = Duration::from_secs(8);
+        assert_eq!(song(200).spread(2, piece), [(1500, 1600), (2500, 2600)]);
+        let longer = Duration::from_secs(15);
+        assert_eq!(song(200).spread(2, longer), [(1500, 1700), (2500, 2700)]);
+        let short = song(20).spread(5, piece);
+        assert_eq!(short, [(1000, 1100), (1100, 1200)], "none twice");
+        assert!(song(0).spread(5, piece).is_empty());
     }
 
     fn cue(time: u16, place: u32) -> Vec<u8> {
