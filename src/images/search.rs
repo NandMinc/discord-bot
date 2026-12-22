@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::{Gallery, Image, Images, MAX_IMAGES};
 
+/// Its light Google Images engine: the same pictures and price as the full one, usually sooner (1 to 7 s against 3 to 7).
 const SERPAPI: &str = "https://serpapi.com/search.json";
 const OPENVERSE: &str = "https://api.openverse.org/v1/images/";
 
@@ -119,7 +120,7 @@ pub async fn search(images: &Images, query: &str) -> Result<Gallery, String> {
     };
     if let Some(key) = &images.serpapi_key {
         let asked = [
-            ("engine", "google_images"),
+            ("engine", "google_images_light"),
             ("q", query),
             ("safe", "active"),
             ("api_key", key),

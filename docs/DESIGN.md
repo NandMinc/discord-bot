@@ -220,11 +220,13 @@ one of her answers shows her the pictures that answer was about, if that message
 `src/images/`: `/img red apples`, or "@bot show me a picture of apples" in a server, posts one picture with ◀ ▶ buttons
 through up to 20. Matt's idea (Dec 21): free, and no card needed to sign up.
 
-- **Where from:** Google Images through SerpApi, with a key (`SERPAPI_KEY`; its free plan is said to be 250 searches a
+- **Where from:** Google Images through SerpApi, with a key (`SERPAPI_KEY`; its free plan is 250 searches a
   month). Without one, or when SerpApi fails or runs out, Openverse: no key, but openly licensed photos only and 10
   searches a day from one address. Google's own search API takes no new users and ends Jan 1 2027; Wikimedia Commons
   refused most searches when tried.
-- **One search a request:** scrolling costs nothing. `/img` waits 5 s between searches; mentions have their own limit.
+- **One search a request:** scrolling costs nothing, and fewer pictures would save nothing. A search takes SerpApi 1 to
+  7 s; its light engine is usually faster than the full one, at the same price. `/img` waits 5 s between searches;
+  mentions have their own limit.
 - **How she knows:** a hidden `IMAGE:` line in the AI's answer, like `PLAY:` for music, so no extra Gemini request.
   Check a change with `cargo test real_picture_requests -- --ignored --nocapture`.
 - **Adult pictures** are filtered by both services, always, and the AI is told to turn such requests down.
