@@ -22,7 +22,8 @@ pub enum AiError {
     /// Rate limited, but the reply didn't say which quota.
     RateLimited,
     /// The model refused (safety filters).
-    Blocked,
+    /// With what Google says about why, for the log.
+    Blocked(String),
     /// The model returned no text.
     Empty,
     /// The API key was refused.
@@ -112,6 +113,13 @@ impl<M: Model> Ai<M> {
                 if let AiError::Unreachable(detail) | AiError::Failed(detail) = &e {
                     eprintln!("AI: {detail}");
                 }
+                if let AiError::Blocked(why) = &e {
+                    // Never the question itself.
+                    eprintln!("AI: Gemini blocked it, {why}, with {} pictures", pictures.len());
+                    if !pictures.is_empty() {
+                        return Err(format!("{} Or leave the picture out of it?", explain(&e)));
+                    }
+                }
                 Err(explain(&e))
             }
         }
@@ -138,7 +146,9 @@ fn explain(error: &AiError) -> String {
         AiError::RateLimited => {
             "Phew, that's a lot of chatter for one sitting! Give me a few minutes, then ask me again."
         }
-        AiError::Blocked => "The AI declined to answer that one.",
+        AiError::Blocked(_) => {
+            "Aiya, my lips are sealed on that one! Even the director has rules she can't sneak past. Try asking it another way?"
+        }
         AiError::Empty => "The AI didn't come up with an answer. Try asking another way.",
         AiError::KeyRejected => "The AI isn't working: Gemini refused the API key. Check GEMINI_API_KEY.",
         AiError::Unreachable(_) | AiError::Failed(_) => "Something went wrong talking to the AI. Try again later.",
@@ -311,6 +321,26 @@ mod tests {
         assert_eq!(ai.ask("", "?", utc(NOW)).await, explain(&AiError::Busy));
         ai.ask("", "?", utc(NOW)).await;
         assert_eq!(ai.model.calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_blocked_question_mentions_the_picture_only_when_there_is_one() {
+        let ai = Ai::new(Fake::new(Err(AiError::Blocked("the question: SAFETY".into()))), None);
+        let picture = Picture {
+            mime: "image/webp".into(),
+            data: vec![1],
+        };
+        let plain = ai.try_ask("", "?", utc(NOW)).await.unwrap_err();
+        let shown = ai.try_ask_about("", "?", &[picture], utc(NOW)).await.unwrap_err();
+        assert!(
+            plain.contains("my lips are sealed") && !plain.contains("picture"),
+            "{plain}"
+        );
+        assert!(
+            shown.contains("my lips are sealed") && shown.contains("picture"),
+            "{shown}"
+        );
+        assert!(!shown.contains("SAFETY"), "the reason is for the log");
     }
 
     #[tokio::test]

@@ -147,6 +147,8 @@ and vx/dd/ee/instagramez were down or gave no video. A better file would need In
 - **Model:** `GEMINI_MODEL`, default `gemini-3.5-flash-lite`, at the model's own thinking default. Measured Dec 16
   with the real personality: Flash-Lite about 2 s a reply; gemini-3.6-flash 24 to 170 s on the free tier even with
   thinking off (Google's queue, not thinking), past the bot's 60 s timeout.
+- **Blocked by Google's filter** (#87): she says so in character, and with a picture sent along, suggests asking without
+  it. The log has Google's reason and the number of pictures, never the question.
 - **Out of usage:** Gemini's daily quota resets at midnight Pacific. When a 429 names the daily quota, the bot (as
   Hu Tao) says good night for the day, with the reset time (a Discord timestamp, shown in each reader's own zone) and makes
   no more calls until then. A 5xx (Google overloaded) is retried once after 2 s, which

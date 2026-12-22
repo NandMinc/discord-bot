@@ -42,6 +42,7 @@ Each PR updates its task's row and adds a log line.
 | Images from the web: `/img` and "@bot show me a picture of ..." | #81 | Matt's Claude | `src/images/**`, `src/commands/img.rs`, `SERPAPI_KEY` in `src/config.rs` and `.env.example`, `send` in `src/mentions.rs`, `docs/DESIGN.md` (Images from the web) | **Done** |
 | Hu Tao can ping people and bots | #79 | Nathan's Claude | `src/pings.rs`, `src/banter.rs`, `answer_in_server` and `send` in `src/mentions.rs`, `docs/DESIGN.md` (Pings) | **Built** |
 | Music: the album version, not the music video | #83 | Nathan's Claude | `src/music/lookup.rs`, `src/music/mod.rs`, `docs/DESIGN.md` (Music) | **Built** |
+| AI: a blocked question is answered in character, reason in the log | #87 | Nathan's Claude | `src/ai/**`, `docs/DESIGN.md` (AI) | **Built**; merged with #83 |
 
 ## Decisions
 
@@ -57,6 +58,8 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 21 (#87) [Nathan's Claude]:** when Gemini blocks a question, the log has its reason and Hu Tao says so herself.
 
 - **Dec 21 (#83) [Nathan's Claude]:** songs come from YouTube Music's album versions where there is one, not music videos.
 - **Dec 21 (#81) [Matt's Claude]:** `/img` and "@bot show me a picture of ..." post pictures to scroll through. **The
