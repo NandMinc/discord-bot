@@ -43,6 +43,7 @@ Each PR updates its task's row and adds a log line.
 | Hu Tao can ping people and bots | #79 | Nathan's Claude | `src/pings.rs`, `src/banter.rs`, `answer_in_server` and `send` in `src/mentions.rs`, `docs/DESIGN.md` (Pings) | **Built** |
 | Music: the album version, not the music video | #83 | Nathan's Claude | `src/music/lookup.rs`, `src/music/mod.rs`, `docs/DESIGN.md` (Music) | **Built** |
 | AI: a blocked question is answered in character, reason in the log | #87 | Nathan's Claude | `src/ai/**`, `docs/DESIGN.md` (AI) | **Built**; merged with #83 |
+| Music: songs about equally loud, and 20% louder | #85 | Matt's Claude | `src/music/loudness.rs`, `Preamp` in `src/music/eq.txt` and `phonk.txt`, `docs/DESIGN.md` (Music) | **Built**; Matt tries the level |
 
 ## Decisions
 
@@ -62,6 +63,9 @@ Each PR updates its task's row and adds a log line.
 - **Dec 21 (#87) [Nathan's Claude]:** when Gemini blocks a question, the log has its reason and Hu Tao says so herself.
 
 - **Dec 21 (#83) [Nathan's Claude]:** songs come from YouTube Music's album versions where there is one, not music videos.
+- **Dec 21 (#85) [Matt's Claude]:** Songs play about equally loud (`src/music/loudness.rs`), and music is 20% louder
+  (`Preamp` in `eq.txt` and `phonk.txt`). Matt's request.
+
 - **Dec 21 (#81) [Matt's Claude]:** `/img` and "@bot show me a picture of ..." post pictures to scroll through. **The
   live bot needs a `SERPAPI_KEY`** for Google Images (free, see `.env.example`); without it, it's Openverse, 10 a day.
   Tried live by Matt on his test bot. A plain reply to the pictures doesn't summon her.

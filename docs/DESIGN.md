@@ -466,6 +466,10 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
   30%). A test bot follows `eq.txt` as it's saved, so it's tuned while music plays. The equalizer wraps each song's
   decoder (`eq.rs`), so the sound is always decoded and encoded again instead of passed on. If it sounds hollow to
   someone, ask about Discord's spatial audio first.
+- **Songs are about equally loud** (Matt, Dec 21; `loudness.rs`): before a song plays, five pieces of 8 s or more from all
+  over it are measured like streaming services do (LUFS), and the whole song gets one gain, at most 12 dB up or down.
+  Quiet and loud parts within a song stay as they are. It takes about 1 to 1.5 s, done early for the next song. If it can't
+  be measured within 4 s (or the file isn't WebM), the song plays as it comes. `eq.txt` still sets the overall level.
 - **In plain words:** "@bot play some songs by Polyphia" or "add RIP to the q". The AI that answers mentions names the
   songs on hidden `PLAY:` lines in the same answer (`src/music/wish.rs`), so it costs no extra request and works with any
   AI. It sees the recent messages and the queue, so short names make sense. At most 10 songs a message, or a link. A
