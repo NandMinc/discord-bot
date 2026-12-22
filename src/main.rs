@@ -7,6 +7,7 @@ mod config;
 mod db;
 mod embeds;
 mod health;
+mod images;
 mod memory;
 mod mentions;
 mod meow;
@@ -45,6 +46,8 @@ pub struct Data {
     pub exchanges: banter::Exchanges,
     /// Music in voice channels (`src/music/`).
     pub music: Arc<music::player::Music>,
+    /// Pictures from the web (`src/images/`).
+    pub images: images::Images,
 }
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Context<'a> = poise::Context<'a, Data, Error>;
@@ -116,6 +119,7 @@ async fn main() {
                     embeds::discord::on_event(framework, event).await;
                     purge::discord::on_event(framework, event).await;
                     music::player::on_event(framework, event).await;
+                    images::discord::on_event(framework, event).await;
                     if let serenity::FullEvent::Message { new_message } = event {
                         meow::on_message(framework.serenity_context, new_message, framework.user_data).await?;
                         mentions::on_message(framework.serenity_context, new_message, framework.user_data).await?;
@@ -141,6 +145,7 @@ async fn main() {
                     cooldowns: Default::default(),
                     exchanges: Default::default(),
                     music,
+                    images: images::Images::new(config.serpapi_key),
                 })
             })
         })

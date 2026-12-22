@@ -36,6 +36,8 @@ pub struct Config {
     /// A folder whose `eq.txt` and `duck.txt` are followed as they change (`TUNING_DIR`), for a test bot. Unset: the
     /// ones built in.
     pub tuning_dir: Option<String>,
+    /// `SERPAPI_KEY`, for Google Images (`src/images/`). Never printed. Unset: pictures come from Openverse.
+    pub serpapi_key: Option<String>,
 }
 
 /// Settings for Gemini's free tier.
@@ -93,6 +95,7 @@ impl fmt::Debug for Config {
             .field("gemini", &self.gemini)
             .field("ytdlp", &self.ytdlp)
             .field("tuning_dir", &self.tuning_dir)
+            .field("serpapi_key", &self.serpapi_key.as_ref().map(|_| "<redacted>"))
             .finish()
     }
 }
@@ -161,6 +164,7 @@ impl Config {
             gemini,
             ytdlp: ytdlp.split_whitespace().map(str::to_owned).collect(),
             tuning_dir: read("TUNING_DIR"),
+            serpapi_key: read("SERPAPI_KEY"),
         })
     }
 
@@ -195,6 +199,7 @@ mod tests {
                 database_path: DEFAULT_DATABASE_PATH.into(),
                 ytdlp: vec!["yt-dlp".into()],
                 tuning_dir: None,
+                serpapi_key: None,
             }
         );
     }
@@ -251,6 +256,7 @@ mod tests {
                 database_path: DEFAULT_DATABASE_PATH.into(),
                 ytdlp: vec![DEFAULT_YTDLP.into()],
                 tuning_dir: None,
+                serpapi_key: None,
             }
         );
     }
@@ -323,6 +329,7 @@ mod tests {
             database_path: "bot.db".into(),
             ytdlp: vec![DEFAULT_YTDLP.into()],
             tuning_dir: None,
+            serpapi_key: Some("serpapi-secret".into()),
             gemini: Some(GeminiConfig {
                 api_key: "secret-key".into(),
                 model: "m".into(),
@@ -334,6 +341,7 @@ mod tests {
             !printed.contains("secret-token") && !printed.contains("secret-key"),
             "{printed}"
         );
+        assert!(!printed.contains("serpapi-secret"), "{printed}");
         assert!(!ConfigError::MissingToken.to_string().contains("secret-token"));
     }
 
