@@ -6,6 +6,7 @@ mod config;
 mod db;
 mod embeds;
 mod health;
+mod memory;
 mod mentions;
 mod meow;
 mod music;

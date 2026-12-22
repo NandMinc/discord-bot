@@ -33,6 +33,7 @@ Each PR updates its task's row and adds a log line.
 | Music in plain words: "@bot play some songs by ..." | #62 | Nathan's Claude | `src/music/wish.rs`, `grant` in `src/music/player.rs`, the `Route::Ask` arm in `src/mentions.rs`, `docs/DESIGN.md` (Music) | **Done** (not yet tried live) |
 | Local test bots for both: `tools/dev.mjs` | #64 | Nathan's Claude | `tools/dev.mjs`, `tests/dev.test.mjs`, `README.md`, `.gitignore`, `CLAUDE.md` (commands), `docs/DESIGN.md` (Test bots) | **Built**; each person makes their bot |
 | Mentions: up to 5 questions a minute per person instead of a 10 s wait | #69 | Nathan's Claude | `Cooldowns` in `src/mentions.rs`, `docs/DESIGN.md` (the two cooldown lines) | **Done** |
+| Memory: the AI remembers people and the server | #71 | Nathan's Claude | `src/memory/**`, the `Route::Ask` arm and `answer_in_server` in `src/mentions.rs`, migration 5 in `src/db/mod.rs`, its line in `src/main.rs`, `docs/DESIGN.md` (Memory) | **Built**; not yet tried live |
 
 ## Decisions
 
@@ -48,6 +49,10 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 21 (#71) [Nathan's Claude]:** Hu Tao remembers people and the server (migration 5): familiarity and a few facts
+  each, "what do you know about me", "forget that", "forget everything about me". In `src/mentions.rs` the AI call for
+  servers moved into `answer_in_server`.
 
 - **Dec 20 (#69) [Nathan's Claude]:** @mentions: quick follow-ups were refused with "Slow down!" after the flat
   10 s wait. Now each person may ask 5 questions in any 60 s; the sixth waits until the oldest is a minute old.

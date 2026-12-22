@@ -9,6 +9,8 @@
 //! And when a question carries links, or replies to a message that does, the bot reads those posts first (X through
 //! fxtwitter's API, the other sites through their fixer's preview) and gives the AI what they say.
 //!
+//! In a server she also remembers people (`src/memory/`).
+//!
 //! Every mention comes through `route`, so other features that start with a mention plug in here: `purge` is
 //! reserved for #10. The logic is plain functions over text and times, tested without Discord.
 
@@ -18,9 +20,11 @@ use std::sync::Mutex;
 use chrono::{DateTime, Duration, Utc};
 use poise::serenity_prelude as serenity;
 
-use crate::Data;
+use crate::ai::quota::pacific_date;
 use crate::db::Db;
+use crate::memory::{self, Memory};
 use crate::music::{player, wish};
+use crate::{Data, ai};
 
 /// The AI's personality: plain text, built into the bot. Edit `src/personality.txt` and rebuild to change it.
 pub const PERSONALITY: &str = include_str!("personality.txt");
@@ -321,6 +325,21 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
         .collect();
     let now = Utc::now();
     let route = with_bare_mention(route(&message.content, bot_id.get(), &mentioned), !links.is_empty());
+    // "Forget everything about me" is done here, not by the AI, so it works even when the AI is out of usage.
+    if let (Route::Ask(question), Some(guild)) = (&route, message.guild_id)
+        && let Some(order) = memory::order(question)
+    {
+        let (guild, user) = (guild.get(), message.author.id.get());
+        let done = data.db.call(move |c| memory::store::obey(c, guild, user, order)).await;
+        let text = match done {
+            Ok(()) => order.reply(),
+            Err(e) => {
+                eprintln!("memory: {e}");
+                memory::TROUBLE
+            }
+        };
+        return send(ctx, message, text).await;
+    }
     let reply = match route {
         Route::Purge => {
             if let Err(e) = crate::purge::discord::on_mention(ctx, message).await {
@@ -358,17 +377,8 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                 let answer = match message.guild_id {
                     None => ai.ask(PERSONALITY, &prompt, now).await,
                     Some(guild) => {
-                        let queue = player::queue_for_ai(&data.music, guild);
-                        let prompt = wish::with_queue(&prompt, queue.as_deref());
-                        let system = format!("{PERSONALITY}{}", wish::INSTRUCTIONS);
-                        let (text, wish) = wish::split(&question, &prompt, &ai.ask(&system, &prompt, now).await);
-                        if wish.is_empty() {
-                            text
-                        } else {
-                            let place = (guild, message.channel_id);
-                            let note = player::grant(ctx, &data.music, place, message.author.id, wish).await;
-                            wish::with_note(&text, &note)
-                        }
+                        let answer = answer_in_server(ctx, message, data, ai, guild, (&question, &prompt), now).await;
+                        answer.unwrap_or_else(|why| why)
                     }
                 };
                 drop(typing);
@@ -376,9 +386,67 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
             }
         },
     };
-    // A reply to their message. It may ping the asker, but nobody else, whatever the AI writes.
+    send(ctx, message, &reply).await
+}
+
+/// Asks the AI in a server, where it also has a memory (`src/memory/`) and the music queue (`src/music/wish.rs`), and
+/// does what its hidden lines say. `Err` says why there's no answer.
+async fn answer_in_server(
+    ctx: &serenity::Context,
+    message: &serenity::Message,
+    data: &Data,
+    ai: &ai::Ai<ai::gemini::Gemini>,
+    guild: serenity::GuildId,
+    (question, prompt): (&str, &str),
+    now: DateTime<Utc>,
+) -> Result<String, String> {
+    let (server, user, today) = (guild.get(), message.author.id.get(), pacific_date(now));
+    let recalled = data
+        .db
+        .call(move |c| memory::store::recall(c, server, user, today))
+        .await;
+    // If the database fails she still answers, just without a memory.
+    let memory = recalled.unwrap_or_else(|e| {
+        eprintln!("memory: {e}");
+        Memory::default()
+    });
+    let prompt = memory::with_memory(prompt, &memory, message.author.display_name(), today);
+    let queue = player::queue_for_ai(&data.music, guild);
+    let prompt = wish::with_queue(&prompt, queue.as_deref());
+    let system = format!("{PERSONALITY}{}{}", memory::INSTRUCTIONS, wish::INSTRUCTIONS);
+    let answer = ai.try_ask(&system, &prompt, now).await?;
+    let (answer, change) = memory::split(question, &answer, &memory, today);
+    let (text, wish) = wish::split(question, &prompt, &answer);
+    let missed = memory::missed_forgetting(question, &memory, &change);
+    let forgets = !change.forget.is_empty();
+    if !change.is_empty() {
+        let saved = data
+            .db
+            .call(move |c| memory::store::apply(c, server, user, &change))
+            .await;
+        if let Err(e) = saved {
+            eprintln!("memory: {e}");
+            if forgets {
+                return Ok(memory::TROUBLE.to_owned());
+            }
+        }
+    }
+    if !wish.is_empty() {
+        let place = (guild, message.channel_id);
+        let note = player::grant(ctx, &data.music, place, message.author.id, wish).await;
+        return Ok(wish::with_note(&text, &note));
+    }
+    if missed {
+        return Ok(memory::FORGOT_NOTHING.to_owned());
+    }
+    // Nothing but hidden lines: Discord refuses an empty message.
+    Ok(if text.is_empty() { "Hehe~".to_owned() } else { text })
+}
+
+/// Replies to their message. It may ping the asker, but nobody else, whatever the AI writes.
+async fn send(ctx: &serenity::Context, message: &serenity::Message, reply: &str) -> serenity::Result<()> {
     let reply = serenity::CreateMessage::new()
-        .content(fit_discord(&reply))
+        .content(fit_discord(reply))
         .reference_message(message)
         .allowed_mentions(serenity::CreateAllowedMentions::new().replied_user(true));
     message.channel_id.send_message(&ctx.http, reply).await?;
