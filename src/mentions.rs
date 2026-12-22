@@ -560,10 +560,21 @@ fn profile_pictures(
     Some(found)
 }
 
+/// Goes after all the examples. They hold no ready-made replies: she used to repeat those word for word, whatever the
+/// rules said (#88). Check with `real_parroting`.
+const OWN_WORDS: &str = "
+
+YOUR OWN WORDS:
+
+Where an example says <your reply, ...>, write a real reply of your own, in your voice, about what this person just said.
+Never write the slot itself or any < > around your words. When you're only doing something for them (playing a song, finding
+a picture, saving a name), one short sentence is all it takes, under about 100 characters: no lore, no sales pitch. The
+lines in capitals, like PLAY:, stay exactly as shown.";
+
 /// Everything she's told in a server: who she is, and what she can do there.
-fn server_instructions() -> String {
+pub fn server_instructions() -> String {
     format!(
-        "{PERSONALITY}{}{}{}{}{}",
+        "{PERSONALITY}{}{}{}{}{}{OWN_WORDS}",
         memory::INSTRUCTIONS,
         pings::INSTRUCTIONS,
         whitelist::INSTRUCTIONS,
@@ -703,22 +714,17 @@ mod tests {
             .collect()
     }
 
-    /// What she says in the examples of her instructions, without the hidden lines.
-    fn example_answers(instructions: &str) -> Vec<String> {
-        let answers = instructions.split("You write:\n").skip(1);
-        let answers = answers.map(|rest| rest.split("\n\n").next().unwrap_or(rest));
-        let seen = answers.flat_map(str::lines).filter(|line| {
-            let mark = line.split(':').next().unwrap_or("");
-            !(line.contains(':') && !mark.is_empty() && mark.chars().all(|c| c.is_ascii_uppercase()))
-        });
-        seen.flat_map(sentences).collect()
-    }
-
     #[test]
-    fn finds_the_answers_in_the_examples() {
-        let text = "Hi:\n\nSomeone says: x\nYou write:\nThe sky's own lantern rite! Ooh.\nIMAGE: the northern lights here\n\nMore words that aren't one.";
-        assert_eq!(example_answers(text), ["the skys own lantern rite"]);
-        assert!(example_answers(&server_instructions()).len() >= 10);
+    fn the_examples_hold_no_replies_to_repeat() {
+        let instructions = server_instructions();
+        assert!(instructions.matches("You write:\n").count() >= 20);
+        for example in instructions.split("You write:\n").skip(1) {
+            let reply = example.lines().next().unwrap();
+            assert!(
+                reply.contains('<') && reply.ends_with('>'),
+                "a slot like <your reply>, not: {reply}"
+            );
+        }
     }
 
     /// How often she repeats an example from her instructions, with the real Gemini:
@@ -731,16 +737,31 @@ mod tests {
         let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
         let gemini = ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
         let system = server_instructions();
-        let examples = example_answers(&system);
+        // What the examples said before they had slots, and she repeated.
+        let before = [
+            "the skys own lantern rite",
+            "ooh the skys own lantern rite",
+            "a clean slate it is",
+            "ooh a grand farewell of a song",
+            "whats your minecraft username",
+            "something fast and loud",
+            "ask me to play some and i will",
+            "dinners on the table",
+            "matt dinners on the table",
+            "come before it goes cold and needs my services",
+            "terrible taste in hats",
+        ];
         let today = "2026-03-02".parse().unwrap();
         let ask = async |text: &str| {
             let prompt = memory::with_memory(&prompt(&[], "Sam", text, utc(NOW)), &Memory::default(), "Sam", today);
             let answer = gemini.generate(&system, &wish::with_queue(&prompt, None), &[]).await;
             let answer = answer.unwrap_or_else(|e| format!("({e:?})"));
-            let copied = sentences(&answer).iter().any(|s| examples.contains(s));
+            let copied =
+                answer.contains("your reply") || sentences(&answer).iter().any(|s| before.contains(&s.as_str()));
             println!(
-                "{} {text}\n    {}",
+                "{} {text} [{}]\n    {}",
                 if copied { "COPIED" } else { "      " },
+                answer.chars().count(),
                 answer.replace('\n', " / ")
             );
             copied

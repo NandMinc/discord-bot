@@ -147,6 +147,10 @@ and vx/dd/ee/instagramez were down or gave no video. A better file would need In
 - **Model:** `GEMINI_MODEL`, default `gemini-3.5-flash-lite`, at the model's own thinking default. Measured Dec 16
   with the real personality: Flash-Lite about 2 s a reply; gemini-3.6-flash 24 to 170 s on the free tier even with
   thinking off (Google's queue, not thinking), past the bot's 60 s timeout.
+- **No ready-made replies in the instructions** (#88): with full example answers, she repeated them word for word in 6 of 12
+  questions, and a rule against it didn't help. Every example now has a slot like `<your reply, one short sentence>`
+  instead (a test checks that, also for new features), and `OWN_WORDS` in `src/mentions.rs` explains the slots: 0 of 12.
+  `cargo test real_parroting -- --ignored --nocapture` counts it again.
 - **Blocked by Google's filter** (#87): she says so in character, and with a picture sent along, suggests asking without
   it. The log has Google's reason and the number of pictures, never the question.
 - **Out of usage:** Gemini's daily quota resets at midnight Pacific. When a 429 names the daily quota, the bot (as

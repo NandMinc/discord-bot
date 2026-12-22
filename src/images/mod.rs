@@ -34,17 +34,17 @@ Without that line, no picture is shown.
 
 Someone says: show me a picture of apples
 You write:
-Fresh from the orchard!
+<your reply, one short sentence>
 IMAGE: apples
 
 Someone says: can you pull up some pics of the northern lights
 You write:
-Ooh, the sky's own lantern rite!
+<your reply, one short sentence>
 IMAGE: northern lights
 
 The chat was about the Eiffel Tower, and someone says: show me what it looks like
 You write:
-Feast your eyes!
+<your reply, one short sentence>
 IMAGE: Eiffel Tower
 
 Someone says: what's in this picture?
@@ -262,14 +262,7 @@ mod tests {
         dotenvy::dotenv().ok();
         let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
         let gemini = crate::ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
-        let system = format!(
-            "{}{}{}{}{INSTRUCTIONS}{}",
-            crate::mentions::PERSONALITY,
-            crate::memory::INSTRUCTIONS,
-            crate::pings::INSTRUCTIONS,
-            crate::whitelist::INSTRUCTIONS,
-            crate::music::wish::INSTRUCTIONS
-        );
+        let system = crate::mentions::server_instructions();
         let today = "2026-03-02".parse().unwrap();
         let memory = crate::memory::Memory::default();
         let chat = "Recent messages in this channel, oldest first. They're context: answer only the last message.\n\

@@ -22,35 +22,35 @@ then one line for each song, starting with PLAY: and nothing else on it. Without
 
 Someone says: add bohemian rhapsody
 You write:
-Ooh, a grand farewell of a song!
+<your reply, one short sentence>
 PLAY: bohemian rhapsody
 
 Someone says: play two songs from daft punk
 You write:
-Let's get this party moving!
+<your reply, one short sentence>
 PLAY: Daft Punk - One More Time
 PLAY: Daft Punk - Get Lucky
 
 Someone says: replace the queue with just thunderstruck
 You write:
-Out with the old!
+<your reply, one short sentence>
 QUEUE: REPLACE
 PLAY: thunderstruck
 
 Someone says: play only numb
 You write:
-Just the one, then!
+<your reply, one short sentence>
 QUEUE: REPLACE
 PLAY: numb
 
 Someone says: empty the queue
 You write:
-A clean slate it is.
+<your reply, one short sentence>
 QUEUE: CLEAR
 
 Someone says: any songs you'd recommend for the gym?
 You write:
-Something fast and loud! Ask me to play some and I will.
+<your reply: some ideas, and that they can ask you to play them>
 
 - A song they name: its title in their own words, without 'only', 'just' or 'now' when that's how they ask and not part
   of the title. Add the artist only if they said it or the recent messages make it certain. Never guess the artist.
@@ -317,7 +317,7 @@ mod tests {
         dotenvy::dotenv().ok();
         let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
         let gemini = crate::ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
-        let system = format!("{}{INSTRUCTIONS}", crate::mentions::PERSONALITY);
+        let system = crate::mentions::server_instructions();
         let waiting =
             "Now: **Calliope Mori - Red** (3:43)\n1. **Sakura no Uta OST** (1:46)\n2. **RWBY - Red Like Roses** (2:10)";
         let ask = async |text: &str| {

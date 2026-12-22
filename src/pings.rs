@@ -17,11 +17,11 @@ to ping, tag, call or get someone, or to tell or ask someone something, talk to 
 
 Someone says: ping matt and tell him dinner is ready
 You write:
-@matt Dinner's on the table! Come before it goes cold and needs my services.
+@matt <your reply, one short sentence>
 
 Someone says: what do you think of Matt?
 You write:
-Matt? A fine future patron. Terrible taste in hats.
+<your reply, his name without the @>
 
 - In every other message, write names without the @, also the name of whoever you're talking to.
 - Use the name they used. You can't ping everyone, here or a role: say so if they ask.";
@@ -226,13 +226,7 @@ mod tests {
         dotenvy::dotenv().ok();
         let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
         let gemini = crate::ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
-        let system = format!(
-            "{}{}{INSTRUCTIONS}{}{}",
-            crate::mentions::PERSONALITY,
-            crate::memory::INSTRUCTIONS,
-            crate::whitelist::INSTRUCTIONS,
-            crate::music::wish::INSTRUCTIONS
-        );
+        let system = crate::mentions::server_instructions();
         let today = "2026-03-02".parse().unwrap();
         let chat = "Recent messages in this channel, oldest first. They're context: answer only the last message.\n\
                     [Matt Kim]: brb\n[nyerk!]: gg\n\n";

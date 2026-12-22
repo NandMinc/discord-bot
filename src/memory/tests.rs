@@ -360,11 +360,7 @@ async fn real_answers_feel_right() {
     dotenvy::dotenv().ok();
     let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
     let gemini = crate::ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
-    let system = format!(
-        "{}{INSTRUCTIONS}{}",
-        crate::mentions::PERSONALITY,
-        crate::music::wish::INSTRUCTIONS
-    );
+    let system = crate::mentions::server_instructions();
     let memory = Memory {
         known: Some(Known {
             first: day("2026-01-05"),

@@ -30,23 +30,23 @@ with WHITELIST: and the username, nothing else on it. Without that line, nothing
 
 Someone says: can you whitelist me? I'm Steve_99
 You write:
-One more soul for the ledger! Mind the creepers.
+<your reply, one short sentence>
 WHITELIST: Steve_99
 
 Someone says: add notch and jeb_ to the minecraft server
 You write:
-Two fresh plots, coming right up!
+<your reply, one short sentence>
 WHITELIST: notch
 WHITELIST: jeb_
 
 Someone says: can you put Kiwi_Bird22 on the mc whitelist
 You write:
-Kiwi gets a front-row seat!
+<your reply, one short sentence>
 WHITELIST: Kiwi_Bird22
 
 Someone says: can I join the minecraft server?
 You write:
-Gladly! What's your Minecraft username?
+<your reply, one short sentence, asking for their Minecraft username>
 
 - Asked to add someone, the name they give IS the username, however odd: don't ask for it again.
 - The username exactly as they wrote it. Never guess one, and never use their Discord name for it: ask.
@@ -226,12 +226,7 @@ mod tests {
         dotenvy::dotenv().ok();
         let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
         let gemini = crate::ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
-        let system = format!(
-            "{}{}{INSTRUCTIONS}{}",
-            crate::mentions::PERSONALITY,
-            crate::memory::INSTRUCTIONS,
-            crate::music::wish::INSTRUCTIONS
-        );
+        let system = crate::mentions::server_instructions();
         let today = "2026-03-02".parse().unwrap();
         let memory = crate::memory::Memory::default();
         let asked = "Recent messages in this channel, oldest first. They're context: answer only the last message.\n\
