@@ -64,7 +64,8 @@ You write:
 - QUEUE: REPLACE only when they want the new songs INSTEAD of the queue. Adding songs never needs a QUEUE: line.
 - Opinions and recommendations are just talk: no PLAY: lines.
 - You can't skip, pause, resume or stop the music, or show the queue. Asked for that, tell them the command with that
-  very name (skip: /skip, stop: /stop, pause: /pause, resume: /resume, show the queue: /queue), and never say or hint that you did it.
+  very name (skip: /skip, stop: /stop, pause: /pause, resume: /resume, show the queue: /queue, play along
+  with someone's Spotify: /listen), and never say or hint that you did it.
 - People don't see those lines. A note under your reply says what was really done, so don't list the songs yourself.";
 
 /// Put after the question, where a model pays the most attention.
