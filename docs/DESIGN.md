@@ -28,6 +28,8 @@ What the bot does and how it's built. Update this in the same PR when a decision
   10 s per channel, and not in a roles channel. More pairs go in `REPLIES`.
 
 - `/play`, `/skip`, `/pause`, `/resume`, `/stop`, `/queue`: music in a voice channel (see Music below).
+- `/time [place]`: what time it is in a city, country or time zone (Vancouver when left out), in her voice. Asking
+  "@bot what time is it in Morocco?" works too (see The time somewhere below).
 
 ## Stack
 
@@ -220,6 +222,18 @@ one of her answers shows her the pictures that answer was about, if that message
 - Not seen: videos, stickers, pictures from a link's preview, and pictures in the recent chat that nobody asks her about.
 - **The pictures go to Google**, like the question. They're never stored by the bot.
 - Checking a change: `PICTURE=some.png cargo test real_picture -- --ignored --nocapture`.
+
+## The time somewhere (#90)
+
+`/time Morocco` and "@bot what time is it in Morocco?" share `src/time.rs`. Models get time-zone sums and daylight
+saving wrong, so the AI never works the time out: like `IMAGE:` and `PLAY:`, it writes its reply with `[TIME]` where
+the time goes and a hidden line `TIME: Africa/Casablanca` (an IANA zone, or `UTC+5`). The bot computes the time with
+`chrono-tz` (the IANA database, built in) and fills it in, like "9:00 PM on Tuesday". Several places get several
+lines, filled in order; a time with no `[TIME]` for it is added at the end, and an unreadable zone says so. No place
+means here, America/Vancouver. `/time` asks with only her personality and these instructions; without the AI (no key,
+out of usage) it still answers plainly when the place is a zone, a city in a zone's name or an abbreviation like PST.
+Tried with the real Gemini on Dec 22: right zone and `[TIME]` in all 12 questions (`real_time_questions`,
+`real_time_command`).
 
 ## Images from the web (#81)
 
