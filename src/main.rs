@@ -11,6 +11,7 @@ mod mentions;
 mod meow;
 mod music;
 mod pictures;
+mod pings;
 mod purge;
 mod register;
 mod roles;

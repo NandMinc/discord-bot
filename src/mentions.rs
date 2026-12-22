@@ -24,7 +24,7 @@ use crate::ai::quota::pacific_date;
 use crate::db::Db;
 use crate::memory::{self, Memory};
 use crate::music::{player, wish};
-use crate::{Data, ai, pictures, whitelist};
+use crate::{Data, ai, pictures, pings, whitelist};
 
 /// The AI's personality: plain text, built into the bot. Edit `src/personality.txt` and rebuild to change it.
 pub const PERSONALITY: &str = include_str!("personality.txt");
@@ -341,8 +341,9 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                 memory::TROUBLE
             }
         };
-        return send(ctx, message, text).await;
+        return send(ctx, message, text, &[]).await;
     }
+    let mut pinged = Vec::new();
     let reply = match route {
         Route::Purge => {
             if let Err(e) = crate::purge::discord::on_mention(ctx, message).await {
@@ -421,9 +422,21 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                         answer.unwrap_or_else(|why| why)
                     }
                     Some(guild) => {
-                        let answer =
-                            answer_in_server(ctx, message, data, ai, guild, (&question, &prompt, &shown), now).await;
-                        answer.unwrap_or_else(|why| why)
+                        let near: Vec<&serenity::Message> =
+                            [message].into_iter().chain(replied).chain(&messages).collect();
+                        let asked = Asked {
+                            question: &question,
+                            prompt: &prompt,
+                            shown: &shown,
+                            people: pings::people(ctx, guild, &near),
+                        };
+                        match answer_in_server(ctx, message, data, ai, guild, asked, now).await {
+                            Ok((answer, who)) => {
+                                pinged = who;
+                                answer
+                            }
+                            Err(why) => why,
+                        }
                     }
                 };
                 drop(typing);
@@ -431,7 +444,7 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
             }
         },
     };
-    send(ctx, message, &reply).await
+    send(ctx, message, &reply, &pinged).await
 }
 
 /// The names and links of the profile pictures a question is about, or `None` if it isn't about any.
@@ -463,17 +476,32 @@ fn profile_pictures(
     Some(found)
 }
 
+/// A question in a server, ready for the AI.
+struct Asked<'a> {
+    question: &'a str,
+    prompt: &'a str,
+    shown: &'a [ai::Picture],
+    /// Who the answer can ping.
+    people: Vec<pings::Person>,
+}
+
 /// Asks the AI in a server, where it also has a memory (`src/memory/`) and the music queue (`src/music/wish.rs`), and
-/// does what its hidden lines say (the Minecraft whitelist too: `src/whitelist.rs`). `Err` says why there's no answer.
+/// does what its hidden lines say (the Minecraft whitelist too: `src/whitelist.rs`). Returns the answer and whom it
+/// pings; `Err` says why there's no answer.
 async fn answer_in_server(
     ctx: &serenity::Context,
     message: &serenity::Message,
     data: &Data,
     ai: &ai::Ai<ai::gemini::Gemini>,
     guild: serenity::GuildId,
-    (question, prompt, shown): (&str, &str, &[ai::Picture]),
+    Asked {
+        question,
+        prompt,
+        shown,
+        people,
+    }: Asked<'_>,
     now: DateTime<Utc>,
-) -> Result<String, String> {
+) -> Result<(String, Vec<u64>), String> {
     let (server, user, today) = (guild.get(), message.author.id.get(), pacific_date(now));
     let recalled = data
         .db
@@ -488,8 +516,9 @@ async fn answer_in_server(
     let queue = player::queue_for_ai(&data.music, guild);
     let prompt = wish::with_queue(&prompt, queue.as_deref());
     let system = format!(
-        "{PERSONALITY}{}{}{}",
+        "{PERSONALITY}{}{}{}{}",
         memory::INSTRUCTIONS,
+        pings::INSTRUCTIONS,
         whitelist::INSTRUCTIONS,
         wish::INSTRUCTIONS
     );
@@ -500,6 +529,8 @@ async fn answer_in_server(
     let said: Vec<&str> = std::iter::once(question).chain(notes).collect();
     let (answer, names) = whitelist::split(&said.join("\n"), &answer);
     let (text, wish) = wish::split(question, &prompt, &answer);
+    // Only in her own words: a song's title in the note below mustn't ping anyone.
+    let (text, pinged) = pings::resolve(&text, &people);
     let missed = memory::missed_forgetting(question, &memory, &change);
     let forgets = !change.forget.is_empty();
     if !change.is_empty() {
@@ -510,7 +541,7 @@ async fn answer_in_server(
         if let Err(e) = saved {
             eprintln!("memory: {e}");
             if forgets {
-                return Ok(memory::TROUBLE.to_owned());
+                return Ok((memory::TROUBLE.to_owned(), Vec::new()));
             }
         }
     }
@@ -523,21 +554,30 @@ async fn answer_in_server(
         notes.push(player::grant(ctx, &data.music, place, message.author.id, wish).await);
     }
     if !notes.is_empty() {
-        return Ok(wish::with_note(&text, &notes.join("\n")));
+        return Ok((wish::with_note(&text, &notes.join("\n")), pinged));
     }
     if missed {
-        return Ok(memory::FORGOT_NOTHING.to_owned());
+        return Ok((memory::FORGOT_NOTHING.to_owned(), Vec::new()));
     }
     // Nothing but hidden lines: Discord refuses an empty message.
-    Ok(if text.is_empty() { "Hehe~".to_owned() } else { text })
+    let text = if text.is_empty() { "Hehe~".to_owned() } else { text };
+    Ok((text, pinged))
 }
 
-/// Replies to their message. It may ping the asker, but nobody else, whatever the AI writes.
-async fn send(ctx: &serenity::Context, message: &serenity::Message, reply: &str) -> serenity::Result<()> {
+/// Replies to their message. It may ping the asker and `pinged`, but nobody else, whatever the AI writes.
+async fn send(
+    ctx: &serenity::Context,
+    message: &serenity::Message,
+    reply: &str,
+    pinged: &[u64],
+) -> serenity::Result<()> {
+    let allowed = serenity::CreateAllowedMentions::new()
+        .replied_user(true)
+        .users(pinged.iter().copied().map(serenity::UserId::new));
     let reply = serenity::CreateMessage::new()
         .content(fit_discord(reply))
         .reference_message(message)
-        .allowed_mentions(serenity::CreateAllowedMentions::new().replied_user(true));
+        .allowed_mentions(allowed);
     message.channel_id.send_message(&ctx.http, reply).await?;
     Ok(())
 }

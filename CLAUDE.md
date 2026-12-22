@@ -67,6 +67,7 @@ and what's still open: `docs/DESIGN.md`. The repo tooling (the claim script) sta
   `src/memory/`: what she remembers about people and the server.
   `src/pictures.rs`: the pictures the AI is shown.
   `src/whitelist.rs`: asking for a place on the Minecraft server.
+  `src/pings.rs`: whom her answers may ping.
   `src/x/`: fixing X links and the Translate button.
   `src/music/`: music in calls (the rules in `mod.rs`, finding songs in `lookup.rs`, ducking in `duck.rs`,
   the Discord side in `player.rs`).
