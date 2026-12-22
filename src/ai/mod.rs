@@ -327,7 +327,7 @@ mod tests {
     async fn a_blocked_question_mentions_the_picture_only_when_there_is_one() {
         let ai = Ai::new(Fake::new(Err(AiError::Blocked("the question: SAFETY".into()))), None);
         let picture = Picture {
-            mime: "image/webp".into(),
+            mime: "image/webp",
             data: vec![1],
         };
         let plain = ai.try_ask("", "?", utc(NOW)).await.unwrap_err();
