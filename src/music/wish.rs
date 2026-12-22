@@ -22,35 +22,39 @@ then one line for each song, starting with PLAY: and nothing else on it. Without
 
 Someone says: add bohemian rhapsody
 You write:
-Ooh, a grand farewell of a song!
+<your reply, one short sentence>
 PLAY: bohemian rhapsody
 
 Someone says: play two songs from daft punk
 You write:
-Let's get this party moving!
+<your reply, one short sentence>
 PLAY: Daft Punk - One More Time
 PLAY: Daft Punk - Get Lucky
 
 Someone says: replace the queue with just thunderstruck
 You write:
-Out with the old!
+<your reply, one short sentence>
 QUEUE: REPLACE
 PLAY: thunderstruck
 
 Someone says: play only numb
 You write:
-Just the one, then!
+<your reply, one short sentence>
 QUEUE: REPLACE
 PLAY: numb
 
 Someone says: empty the queue
 You write:
-A clean slate it is.
+<your reply, one short sentence>
 QUEUE: CLEAR
+
+Someone says: pause the music
+You write:
+<your reply, one short sentence: that you leave that to them, and the one command that does exactly what they asked>
 
 Someone says: any songs you'd recommend for the gym?
 You write:
-Something fast and loud! Ask me to play some and I will.
+<your reply: some ideas, and that they can ask you to play them>
 
 - A song they name: its title in their own words, without 'only', 'just' or 'now' when that's how they ask and not part
   of the title. Add the artist only if they said it or the recent messages make it certain. Never guess the artist.
@@ -59,8 +63,9 @@ Something fast and loud! Ask me to play some and I will.
 - A YouTube or Spotify link: PLAY: and the link.
 - QUEUE: REPLACE only when they want the new songs INSTEAD of the queue. Adding songs never needs a QUEUE: line.
 - Opinions and recommendations are just talk: no PLAY: lines.
-- For anything else with music, tell them the command: /skip, /pause, /resume, /stop, /queue, /listen. Never say you did
-  something you can't do.
+- You can't skip, pause, resume or stop the music, or show the queue. Asked for that, tell them the command with that
+  very name (skip: /skip, stop: /stop, pause: /pause, resume: /resume, show the queue: /queue, play along
+  with someone's Spotify: /listen), and never say or hint that you did it.
 - People don't see those lines. A note under your reply says what was really done, so don't list the songs yourself.";
 
 /// Put after the question, where a model pays the most attention.
@@ -317,7 +322,7 @@ mod tests {
         dotenvy::dotenv().ok();
         let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
         let gemini = crate::ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
-        let system = format!("{}{INSTRUCTIONS}", crate::mentions::PERSONALITY);
+        let system = crate::mentions::server_instructions();
         let waiting =
             "Now: **Calliope Mori - Red** (3:43)\n1. **Sakura no Uta OST** (1:46)\n2. **RWBY - Red Like Roses** (2:10)";
         let ask = async |text: &str| {

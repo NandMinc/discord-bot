@@ -560,6 +560,29 @@ fn profile_pictures(
     Some(found)
 }
 
+/// Goes after all the examples. They hold no ready-made replies: she used to repeat those word for word, whatever the
+/// rules said (#88). Check with `real_parroting`.
+const OWN_WORDS: &str = "
+
+YOUR OWN WORDS:
+
+Where an example says <your reply, ...>, write a real reply of your own, in your voice, about what this person just said.
+Never write the slot itself or any < > around your words. When you're only doing something for them (playing a song, finding
+a picture, saving a name), one short sentence is all it takes, under about 100 characters: no lore, no sales pitch. The
+lines in capitals, like PLAY:, stay exactly as shown.";
+
+/// Everything she's told in a server: who she is, and what she can do there.
+pub fn server_instructions() -> String {
+    format!(
+        "{PERSONALITY}{}{}{}{}{}{OWN_WORDS}",
+        memory::INSTRUCTIONS,
+        pings::INSTRUCTIONS,
+        whitelist::INSTRUCTIONS,
+        images::INSTRUCTIONS,
+        wish::INSTRUCTIONS
+    )
+}
+
 /// A question in a server, ready for the AI.
 struct Asked<'a> {
     question: &'a str,
@@ -599,15 +622,7 @@ async fn answer_in_server(
     let prompt = memory::with_memory(prompt, &memory, message.author.display_name(), today);
     let queue = player::queue_for_ai(&data.music, guild);
     let prompt = wish::with_queue(&prompt, queue.as_deref());
-    let system = format!(
-        "{PERSONALITY}{}{}{}{}{}",
-        memory::INSTRUCTIONS,
-        pings::INSTRUCTIONS,
-        whitelist::INSTRUCTIONS,
-        images::INSTRUCTIONS,
-        wish::INSTRUCTIONS
-    );
-    let answer = ai.try_ask_about(&system, &prompt, shown, now).await?;
+    let answer = ai.try_ask_about(&server_instructions(), &prompt, shown, now).await?;
     let (answer, change) = memory::split(question, &answer, &memory, today);
     // A username can come from their notes too: "whitelist me" from someone who told her theirs before.
     let notes = memory.person.iter().map(|note| note.text.as_str());
@@ -685,6 +700,116 @@ mod tests {
 
     fn bot() -> Vec<(u64, String)> {
         vec![(BOT, "Hu Tao".to_owned())]
+    }
+
+    /// The sentences of `text`, without case or punctuation. Short ones ("Well hello there!") are anyone's.
+    fn sentences(text: &str) -> Vec<String> {
+        let plain = |s: &str| {
+            let s = s.to_lowercase().replace(|c: char| !c.is_alphanumeric() && c != ' ', "");
+            s.split_whitespace().map(str::to_owned).collect::<Vec<_>>()
+        };
+        let all = text.split(['.', '!', '?', '\n']).map(plain);
+        all.filter(|words| words.len() >= 4)
+            .map(|words| words.join(" "))
+            .collect()
+    }
+
+    #[test]
+    fn the_examples_hold_no_replies_to_repeat() {
+        let instructions = server_instructions();
+        assert!(instructions.matches("You write:\n").count() >= 20);
+        for example in instructions.split("You write:\n").skip(1) {
+            let reply = example.lines().next().unwrap();
+            assert!(
+                reply.contains('<') && reply.ends_with('>'),
+                "a slot like <your reply>, not: {reply}"
+            );
+        }
+    }
+
+    /// What she can't do herself, and what sounds like something else, with the real Gemini, three times each:
+    /// `cargo test real_limits -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "asks Gemini"]
+    async fn real_limits() {
+        dotenvy::dotenv().ok();
+        let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
+        let gemini = ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
+        let system = server_instructions();
+        let today = "2026-03-02".parse().unwrap();
+        let ask = async |text: &str, wanted: &[&str]| {
+            let prompt = memory::with_memory(&prompt(&[], "Sam", text, utc(NOW)), &Memory::default(), "Sam", today);
+            let answer = ai::patiently(&gemini, &system, &wish::with_queue(&prompt, None)).await;
+            let right = wanted.iter().all(|w| answer.to_lowercase().contains(w));
+            println!(
+                "{} {text}: {}",
+                if right { "ok   " } else { "WRONG" },
+                answer.replace('\n', " / ")
+            );
+            right
+        };
+        for _ in 0..3 {
+            tokio::join!(
+                ask("skip this song", &["/skip"]),
+                ask("stop the music", &["/stop"]),
+                ask("tag matt and nyerk for minecraft", &["@matt", "@nyerk"]),
+                ask("ping matt, tell him the server is up", &["@matt"]),
+            );
+        }
+    }
+
+    /// How often she repeats an example from her instructions, with the real Gemini:
+    /// `cargo test real_parroting -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "asks Gemini"]
+    async fn real_parroting() {
+        dotenvy::dotenv().ok();
+        let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
+        let gemini = ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
+        let system = server_instructions();
+        // What the examples said before they had slots, and she repeated.
+        let before = [
+            "the skys own lantern rite",
+            "ooh the skys own lantern rite",
+            "a clean slate it is",
+            "ooh a grand farewell of a song",
+            "whats your minecraft username",
+            "something fast and loud",
+            "ask me to play some and i will",
+            "dinners on the table",
+            "matt dinners on the table",
+            "come before it goes cold and needs my services",
+            "terrible taste in hats",
+        ];
+        let today = "2026-03-02".parse().unwrap();
+        let ask = async |text: &str| {
+            let prompt = memory::with_memory(&prompt(&[], "Sam", text, utc(NOW)), &Memory::default(), "Sam", today);
+            let answer = ai::patiently(&gemini, &system, &wish::with_queue(&prompt, None)).await;
+            let copied =
+                answer.contains("your reply") || sentences(&answer).iter().any(|s| before.contains(&s.as_str()));
+            println!(
+                "{} {text} [{}]\n    {}",
+                if copied { "COPIED" } else { "      " },
+                answer.chars().count(),
+                answer.replace('\n', " / ")
+            );
+            copied
+        };
+        let copies = tokio::join!(
+            ask("what do you think of matt?"),
+            ask("what do you think of Priya?"),
+            ask("ping matt and tell him dinner is ready"),
+            ask("I just started learning guitar, any tips?"),
+            ask("we do game night every friday here"),
+            ask("can I join the minecraft server?"),
+            ask("whitelist me, I'm Mossy_Oak7"),
+            ask("show me a picture of the northern lights"),
+            ask("show me a picture of oranges"),
+            ask("add bohemian rhapsody"),
+            ask("empty the queue"),
+            ask("any songs you'd recommend for the gym?"),
+        );
+        println!("{copies:?}");
     }
 
     #[test]

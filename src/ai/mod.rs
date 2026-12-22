@@ -126,6 +126,21 @@ impl<M: Model> Ai<M> {
     }
 }
 
+/// For the by-hand checks with the real Gemini: a busy moment is waited out, a few times.
+#[cfg(test)]
+pub async fn patiently(model: &impl Model, system: &str, prompt: &str) -> String {
+    for _ in 0..6 {
+        match model.generate(system, prompt, &[]).await {
+            Ok(answer) => return answer,
+            Err(AiError::Busy | AiError::Overloaded | AiError::RateLimited) => {
+                tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+            }
+            Err(e) => panic!("{e:?}"),
+        }
+    }
+    panic!("Gemini stayed busy")
+}
+
 /// The message for an empty allowance: Hu Tao saying good night for the day, and when she's back. Discord shows
 /// `<t:…>` timestamps in each reader's own time zone.
 pub fn out_of_usage(resets_at: DateTime<Utc>) -> String {

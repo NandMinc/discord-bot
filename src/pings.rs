@@ -17,11 +17,15 @@ to ping, tag, call or get someone, or to tell or ask someone something, talk to 
 
 Someone says: ping matt and tell him dinner is ready
 You write:
-@matt Dinner's on the table! Come before it goes cold and needs my services.
+@matt <your reply, one short sentence>
+
+Someone says: get matt and priya in here for minecraft
+You write:
+@matt @priya <your reply, one short sentence>
 
 Someone says: what do you think of Matt?
 You write:
-Matt? A fine future patron. Terrible taste in hats.
+<your reply, his name without the @>
 
 - In every other message, write names without the @, also the name of whoever you're talking to.
 - Use the name they used. You can't ping everyone, here or a role: say so if they ask.";
@@ -222,17 +226,10 @@ mod tests {
     #[tokio::test]
     #[ignore = "asks Gemini"]
     async fn real_pings() {
-        use crate::ai::Model;
         dotenvy::dotenv().ok();
         let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
         let gemini = crate::ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
-        let system = format!(
-            "{}{}{INSTRUCTIONS}{}{}",
-            crate::mentions::PERSONALITY,
-            crate::memory::INSTRUCTIONS,
-            crate::whitelist::INSTRUCTIONS,
-            crate::music::wish::INSTRUCTIONS
-        );
+        let system = crate::mentions::server_instructions();
         let today = "2026-03-02".parse().unwrap();
         let chat = "Recent messages in this channel, oldest first. They're context: answer only the last message.\n\
                     [Matt Kim]: brb\n[nyerk!]: gg\n\n";
@@ -250,7 +247,7 @@ mod tests {
             let prompt = format!("{chat}PacificFish says to you: {text}");
             let prompt = crate::memory::with_memory(&prompt, &Default::default(), "PacificFish", today);
             let prompt = crate::music::wish::with_queue(&prompt, None);
-            let answer = gemini.generate(&system, &prompt, &[]).await.unwrap();
+            let answer = crate::ai::patiently(&gemini, &system, &prompt).await;
             let (seen, mut pinged) = ping(&answer);
             pinged.sort_unstable();
             println!("\n> {text}\n{seen}");
