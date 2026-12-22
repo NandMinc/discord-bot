@@ -413,6 +413,12 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
   block the server's address or break it at any time.
 - **Nobody is signed in**, to either. Private playlists and age-restricted songs don't work. Please don't add an
   account's cookies: they're the keys to a whole Google account, and YouTube may suspend it.
+- **The album version, not the music video** (#83): videos can have breaks and intros, and their own loudness. A name
+  is looked for on YouTube Music's songs and on YouTube at once, and the song is taken when it's what was typed (all the
+  words are in its names, or YouTube's first answer is a video of it) and no other version was asked for ("live",
+  "remix", "1 hour"). Otherwise it's YouTube's first answer, as before. Spotify songs work the same, by name, artist,
+  version and length. A YouTube link plays exactly that video. The rules: `is_asked` and `is_same` in `src/music/mod.rs`.
+  It adds one lookup, about 2 s, to `/play` with a name.
 - **Spotify links** are read from Spotify's public embed page, since its API needs a Premium owner.
 - **Which upload:** the first of five search results within 5 s of the song's length, or else the closest. YouTube's
   first answer is often a TV performance.

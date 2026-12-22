@@ -208,7 +208,6 @@ pub fn names(title: &str, channel: Option<&str>) -> (String, Option<String>) {
     if first.is_empty() || second.is_empty() {
         return (title, None);
     }
-    let squash = |text: &str| text.to_lowercase().replace(|c: char| !c.is_alphanumeric(), "");
     let is_channel = |half: &str| {
         let (half, channel) = (squash(half), squash(channel.unwrap_or("")));
         !half.is_empty() && !channel.is_empty() && (channel.contains(&half) || half.contains(&channel))
@@ -237,6 +236,98 @@ pub fn best_match(hits: &[Hit], secs: Option<u64>) -> Option<&Hit> {
     hits.iter()
         .find(|hit| off(hit) <= CLOSE_SECS)
         .or_else(|| hits.iter().min_by_key(|hit| off(hit)))
+}
+
+/// A song as YouTube Music lists it: the album version, without a music video's breaks and intros (#83).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Track {
+    pub song: Song,
+    pub album: Option<String>,
+}
+
+/// Whether `track` is what someone typed. It is when all their words are in its names, or when YouTube's own first answer
+/// (`top`) is a video of it, which allows for typos.
+pub fn is_asked(track: &Track, typed: &str, top: Option<&Hit>) -> bool {
+    let song = &track.song;
+    let artist = song.artist.as_deref().unwrap_or("");
+    let all = squash(&format!(
+        "{}{artist}{}",
+        song.title,
+        track.album.as_deref().unwrap_or("")
+    ));
+    let named = words(typed)
+        .iter()
+        .filter(|w| !["by", "the", "and", "song", "ft", "feat"].contains(&w.as_str()))
+        .all(|w| all.contains(w.as_str()));
+    let on_top = top.is_some_and(|hit| {
+        let video = squash(&format!("{}{}", hit.title, hit.channel.as_deref().unwrap_or("")));
+        let has = |name: &str| !squash(name).is_empty() && video.contains(&squash(name));
+        has(bare(&song.title)) && artist.split(", ").any(has)
+    });
+    (named || on_top) && versions(typed) == versions(&song.title)
+}
+
+/// Whether `track` is this very song (from Spotify): its name, one of its artists, its version and its length.
+pub fn is_same(track: &Track, song: &Song) -> bool {
+    let found = &track.song;
+    let artists = squash(found.artist.as_deref().unwrap_or(""));
+    let artist = song.artist.as_deref().unwrap_or("");
+    let long = |s: &Song| s.secs.unwrap_or(0);
+    squash(bare(&found.title)) == squash(bare(&song.title))
+        && artist
+            .split(", ")
+            .map(squash)
+            .any(|a| !a.is_empty() && artists.contains(&a))
+        && versions(&found.title) == versions(&song.title)
+        && (song.secs.is_none() || long(found).abs_diff(long(song)) <= CLOSE_SECS)
+}
+
+/// Only letters and digits, in lower case.
+fn squash(text: &str) -> String {
+    text.to_lowercase().replace(|c: char| !c.is_alphanumeric(), "")
+}
+
+fn words(text: &str) -> Vec<String> {
+    let text = text.to_lowercase().replace(['\'', '’'], "");
+    let words = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
+    words.map(str::to_owned).collect()
+}
+
+/// A title without what follows it: "(feat. ...)", " - Remastered 2011".
+fn bare(title: &str) -> &str {
+    let end = [" (", " [", " - "].iter().filter_map(|mark| title.find(mark)).min();
+    &title[..end.unwrap_or(title.len())]
+}
+
+/// The words that make it another version of a song. An album version must not replace the live one someone asked for.
+fn versions(text: &str) -> Vec<String> {
+    const VERSIONS: [&str; 20] = [
+        "live",
+        "remix",
+        "cover",
+        "acoustic",
+        "instrumental",
+        "karaoke",
+        "slowed",
+        "sped",
+        "nightcore",
+        "reverb",
+        "demo",
+        "8d",
+        "mashup",
+        "hour",
+        "hours",
+        "loop",
+        "extended",
+        "unplugged",
+        "orchestral",
+        "video",
+    ];
+    let mut found = words(text);
+    found.retain(|w| VERSIONS.contains(&w.as_str()));
+    found.sort();
+    found.dedup();
+    found
 }
 
 /// Text from outside, with Discord's formatting switched off.
@@ -495,6 +586,82 @@ mod tests {
             channel: None,
             secs: Some(secs),
         }
+    }
+
+    fn track(title: &str, artist: &str, album: &str, secs: u64) -> Track {
+        Track {
+            song: Song {
+                title: title.into(),
+                artist: Some(artist.into()),
+                secs: Some(secs),
+                source: Source::Video("aaaaaaaaaaa".into()),
+            },
+            album: Some(album.into()),
+        }
+    }
+
+    fn top(title: &str, channel: &str) -> Hit {
+        Hit {
+            id: "bbbbbbbbbbb".into(),
+            title: title.into(),
+            channel: Some(channel.into()),
+            secs: None,
+        }
+    }
+
+    #[test]
+    fn the_album_version_is_taken_when_its_the_song_asked_for() {
+        let billie = track("Billie Jean", "Michael Jackson", "Thriller", 294);
+        let video = top("Michael Jackson - Billie Jean (Official Video)", "Michael Jackson");
+        assert!(is_asked(&billie, "billie jean by michael jackson", None));
+        assert!(!is_asked(&billie, "micheal jakson billy jean", None));
+        assert!(is_asked(&billie, "micheal jakson billy jean", Some(&video)), "typos");
+        assert!(is_asked(
+            &track("Thunderstruck", "AC/DC", "", 293),
+            "acdc thunderstruck",
+            None
+        ));
+        let game = track("MEGALOVANIA", "Toby Fox", "UNDERTALE Soundtrack", 156);
+        assert!(is_asked(&game, "undertale megalovania", None), "the album counts");
+    }
+
+    #[test]
+    fn another_song_or_version_is_not() {
+        let billie = track("Billie Jean", "Michael Jackson", "Thriller", 294);
+        let video = top("Michael Jackson - Billie Jean (Live 1983)", "Michael Jackson");
+        for typed in [
+            "billie jean live",
+            "billie jean remix",
+            "billie jean 1 hour",
+            "billie jean video",
+        ] {
+            assert!(!is_asked(&billie, typed, Some(&video)), "{typed}");
+        }
+        let live = track("Billie Jean (Live)", "Michael Jackson", "", 300);
+        assert!(!is_asked(&live, "billie jean", None));
+        assert!(is_asked(&live, "billie jean live", None));
+        let cover = track("Billie Jean", "Some Band", "", 294);
+        assert!(
+            !is_asked(&cover, "michael jackson billie jean", Some(&video)),
+            "someone else's"
+        );
+        assert!(!is_asked(&billie, "funny cat compilation", Some(&top("Cats", "Cats"))));
+    }
+
+    #[test]
+    fn a_spotify_song_is_matched_by_name_artist_version_and_length() {
+        let song = |title: &str, artist: &str, secs: u64| track(title, artist, "", secs).song;
+        let found = track("Don't Stop Me Now (Remastered 2011)", "Queen", "Jazz", 210);
+        assert!(is_same(
+            &found,
+            &song("Don't Stop Me Now - Remastered 2011", "Queen", 209)
+        ));
+        assert!(!is_same(&found, &song("Don't Stop Me Now", "Queen", 230)), "too long");
+        assert!(!is_same(&found, &song("Don't Stop Me Now", "Someone", 210)));
+        assert!(!is_same(&found, &song("Don't Stop Me Now - Live", "Queen", 210)));
+        assert!(!is_same(&found, &song("Bicycle Race", "Queen", 210)));
+        let both = track("Under Pressure", "Queen, David Bowie", "", 248);
+        assert!(is_same(&both, &song("Under Pressure", "David Bowie, Queen", 248)));
     }
 
     #[test]

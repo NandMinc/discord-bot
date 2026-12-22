@@ -8,7 +8,7 @@ use serde_json::Value;
 use tokio::process::Command;
 use tokio::sync::Semaphore;
 
-use super::{Hit, MAX_PER_LINK, Request, Song, Source, best_match, names};
+use super::{Hit, MAX_PER_LINK, Request, Song, Source, Track, best_match, is_asked, is_same, names};
 
 /// How long one `yt-dlp` run may take.
 const TIMEOUT: Duration = Duration::from_secs(45);
@@ -77,12 +77,12 @@ impl Lookup {
     pub async fn find(&self, request: &Request) -> Result<Found, String> {
         let found = match request {
             Request::Video(id) => Found {
-                songs: vec![self.video(id).await?],
+                songs: vec![self.video(id).await?.song],
                 name: None,
             },
             Request::Song(title) => {
                 let song = match self.song_id(title).await {
-                    Some(id) => self.video(&id).await.ok(),
+                    Some(id) => self.video(&id).await.ok().map(|track| track.song),
                     None => None,
                 };
                 let songs = match song {
@@ -91,10 +91,19 @@ impl Lookup {
                 };
                 Found { songs, name: None }
             }
-            Request::Search(text) => Found {
-                songs: self.search(text).await?.into_iter().take(1).map(from_hit).collect(),
-                name: None,
-            },
+            Request::Search(text) => {
+                let (hits, id) = tokio::join!(self.search(text), self.song_id(text));
+                let top = hits.as_ref().ok().and_then(|hits| hits.first());
+                let track = match id {
+                    Some(id) => self.video(&id).await.ok(),
+                    None => None,
+                };
+                let songs = match track.filter(|track| is_asked(track, text, top)) {
+                    Some(track) => vec![track.song],
+                    None => hits?.into_iter().take(1).map(from_hit).collect(),
+                };
+                Found { songs, name: None }
+            }
             Request::Playlist(id) => {
                 let last = MAX_PER_LINK.to_string();
                 let url = format!("https://www.youtube.com/playlist?list={id}");
@@ -115,25 +124,38 @@ impl Lookup {
     /// Where to get a song's sound (YouTube's addresses expire after some hours). It can be downloaded at once: this
     /// waits the few seconds YouTube may ask for first.
     pub async fn audio(&self, song: &Song) -> Result<Audio, String> {
-        let id = match &song.source {
-            Source::Video(id) => id.clone(),
-            Source::Match => {
-                let hits = self.search(&song.search_text()).await?;
-                let best = best_match(&hits, song.secs).ok_or("It isn't on YouTube.")?;
-                best.id.clone()
-            }
+        let json = match &song.source {
+            Source::Video(id) => self.sound(id).await?,
+            Source::Match => match self.album_version(song).await {
+                Some(json) => json,
+                None => {
+                    let hits = self.search(&song.search_text()).await?;
+                    let best = best_match(&hits, song.secs).ok_or("It isn't on YouTube.")?;
+                    self.sound(&best.id).await?
+                }
+            },
         };
-        let json = self.ytdlp(&["--no-playlist", "-f", FORMAT], &watch(&id)).await?;
         let audio = audio(&json).ok_or("YouTube gave no sound for it.")?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         tokio::time::sleep(wait(&json, now)).await;
         Ok(audio)
     }
 
+    async fn sound(&self, id: &str) -> Result<Value, String> {
+        self.ytdlp(&["--no-playlist", "-f", FORMAT], &watch(id)).await
+    }
+
+    /// The sound of a Spotify song's album version, if YouTube Music's first answer is that very song.
+    async fn album_version(&self, song: &Song) -> Option<Value> {
+        let id = self.song_id(&song.search_text()).await?;
+        let json = self.sound(&id).await.ok()?;
+        is_same(&track(&json)?, song).then_some(json)
+    }
+
     /// One video, with its artist where YouTube Music knows it.
-    async fn video(&self, id: &str) -> Result<Song, String> {
+    async fn video(&self, id: &str) -> Result<Track, String> {
         let json = self.ytdlp(&["--no-playlist"], &watch(id)).await?;
-        song(&json).ok_or_else(|| "I can't play that one (is it a live stream?).".into())
+        track(&json).ok_or_else(|| "I can't play that one (is it a live stream?).".into())
     }
 
     /// The song YouTube Music finds for a title. `None` on any trouble: plain YouTube is there too.
@@ -222,7 +244,7 @@ fn from_hit(hit: Hit) -> Song {
 }
 
 /// A video looked up by itself. Where YouTube Music knows it as a song, it says who it's by.
-fn song(json: &Value) -> Option<Song> {
+fn track(json: &Value) -> Option<Track> {
     let mut song = from_hit(hit(json)?);
     let artists = json["artists"].as_array().map_or(&[][..], Vec::as_slice);
     let artists = artists.iter().filter_map(text).collect::<Vec<_>>().join(", ");
@@ -230,7 +252,8 @@ fn song(json: &Value) -> Option<Song> {
         song.title = text(&json["track"]).unwrap_or(song.title);
         song.artist = Some(artists);
     }
-    Some(song)
+    let album = text(&json["album"]);
+    Some(Track { song, album })
 }
 
 /// The videos in a search or playlist. Live streams, channels and deleted videos are left out.
@@ -397,7 +420,7 @@ mod tests {
     fn a_song_gets_its_artist() {
         let label = |title: &str, artists: Value| {
             let json = json!({"id": "aaaaaaaaaaa", "title": title, "artists": artists});
-            song(&json).unwrap().search_text()
+            track(&json).unwrap().song.search_text()
         };
         assert_eq!(label("Halo", json!(["Beyoncé"])), "Beyoncé - Halo");
         assert_eq!(
@@ -450,7 +473,7 @@ mod tests {
         let lookup = Lookup::new(program.split_whitespace().map(str::to_owned).collect());
         // A song, and a lecture of 1:27:41.
         for (id, at) in [("dQw4w9WgXcQ", 100), ("0VH1Lim8gL8", 1800), ("0VH1Lim8gL8", 5200)] {
-            let song = lookup.video(id).await.unwrap();
+            let song = lookup.video(id).await.unwrap().song;
             let audio = lookup.audio(&song).await.unwrap();
             let began = std::time::Instant::now();
             let headers = crate::music::player::headers(&audio);
@@ -499,6 +522,44 @@ mod tests {
             check("me & mrs jones", "Billy Paul"),
             check("don't stop me now", "Queen")
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "talks to YouTube"]
+    async fn real_names_find_the_album_version() {
+        let program = std::env::var("YTDLP").unwrap_or_else(|_| "yt-dlp".into());
+        let lookup = &Lookup::new(program.split_whitespace().map(str::to_owned).collect());
+        let check = async |typed: &str| {
+            let began = std::time::Instant::now();
+            let found = lookup.find(&crate::music::parse(typed).unwrap()).await.unwrap();
+            println!(
+                "{typed}: {} {:?} {:?}",
+                found.songs[0].label(),
+                found.songs[0].source,
+                began.elapsed()
+            );
+        };
+        for typed in [
+            "daft punk harder better faster stronger",
+            "michael jackson billie jean",
+            "acdc thunderstruck",
+            "earth wind and fire september",
+            "queen - don't stop me now",
+            "micheal jakson thriller",
+            "bohemian rhapsody live aid",
+            "lofi hip hop 1 hour",
+        ] {
+            check(typed).await;
+        }
+        // From Spotify: only its name, artist and length are known.
+        let wanted = Song {
+            title: "Harder, Better, Faster, Stronger".into(),
+            artist: Some("Daft Punk".into()),
+            secs: Some(224),
+            source: Source::Match,
+        };
+        let json = lookup.album_version(&wanted).await.expect("an album version");
+        println!("Spotify: {} {}", json["id"], json["album"]);
     }
 
     /// The real YouTube and Spotify, by hand only (CI's addresses are often blocked):
