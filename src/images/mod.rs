@@ -263,9 +263,10 @@ mod tests {
         let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
         let gemini = crate::ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
         let system = format!(
-            "{}{}{}{INSTRUCTIONS}{}",
+            "{}{}{}{}{INSTRUCTIONS}{}",
             crate::mentions::PERSONALITY,
             crate::memory::INSTRUCTIONS,
+            crate::pings::INSTRUCTIONS,
             crate::whitelist::INSTRUCTIONS,
             crate::music::wish::INSTRUCTIONS
         );

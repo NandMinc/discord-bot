@@ -24,7 +24,7 @@ use crate::ai::quota::pacific_date;
 use crate::db::Db;
 use crate::memory::{self, Memory};
 use crate::music::{player, wish};
-use crate::{Data, ai, images, pictures, whitelist};
+use crate::{Data, ai, banter, images, pictures, pings, whitelist};
 
 /// The AI's personality: plain text, built into the bot. Edit `src/personality.txt` and rebuild to change it.
 pub const PERSONALITY: &str = include_str!("personality.txt");
@@ -37,6 +37,26 @@ const DISCORD_LIMIT: usize = 2000;
 pub const BURST_QUESTIONS: usize = 5;
 /// The window `BURST_QUESTIONS` counts over.
 pub const BURST_WINDOW_SECONDS: i64 = 60;
+
+/// Who wrote a message, as far as answering goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum From {
+    Person,
+    /// Another bot.
+    Bot,
+    /// This bot itself, or a webhook: purge's copies of old messages are posted through one.
+    Nobody,
+}
+
+/// Whether to answer a message at all. `pings`: it mentions the bot, by a reply too. `names`: the mention is in its text.
+/// Bots must name it: many reply to things by themselves, and a reply pings.
+pub fn hears(from: From, pings: bool, names: bool) -> bool {
+    match from {
+        From::Person => pings,
+        From::Bot => pings && names,
+        From::Nobody => false,
+    }
+}
 
 /// What a mention asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -114,8 +134,12 @@ pub fn ignores_reply(content: &str, bot_id: u64, replied_to: Option<(u64, &str)>
     let Some((author, text)) = replied_to else {
         return false;
     };
-    let names_bot = content.contains(&format!("<@{bot_id}>")) || content.contains(&format!("<@!{bot_id}>"));
-    author == bot_id && (pictures || is_link_post(text)) && !names_bot
+    author == bot_id && (pictures || is_link_post(text)) && !names(content, bot_id)
+}
+
+/// Whether a text @-mentions the bot.
+fn names(content: &str, bot_id: u64) -> bool {
+    content.contains(&format!("<@{bot_id}>")) || content.contains(&format!("<@!{bot_id}>"))
 }
 
 /// The posts linked in a question and in the message it replies to, in that order, without repeats, at most
@@ -307,9 +331,16 @@ pub async fn answers_in(db: &Db, channel: u64) -> bool {
 /// Handles a new message: answers it if it mentions the bot.
 pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, data: &Data) -> serenity::Result<()> {
     let bot_id = ctx.cache.current_user().id;
-    if message.author.bot || !message.mentions_user_id(bot_id) {
+    let from = match message.author.bot {
+        _ if message.webhook_id.is_some() || message.author.id == bot_id => From::Nobody,
+        true => From::Bot,
+        false => From::Person,
+    };
+    let named = names(&message.content, bot_id.get());
+    if !hears(from, message.mentions_user_id(bot_id), named) {
         return Ok(());
     }
+    let from_bot = from == From::Bot;
     let replied = message.referenced_message.as_deref();
     let replied_to = replied.map(|m| (m.author.id.get(), m.content.as_str()));
     // The picture from the web that's showing in the message they reply to (src/images/).
@@ -333,9 +364,20 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
         .map(|user| (user.id.get(), user.display_name().to_owned()))
         .collect();
     let now = Utc::now();
+    let channel = message.channel_id.get();
+    // A person set the other bot off if its message answers one of theirs.
+    let fresh = replied.is_some_and(|m| !m.author.bot);
+    let turn = match from_bot {
+        true => match data.exchanges.answer(channel, fresh, now) {
+            Some(turn) => turn,
+            None => return Ok(()), // she's said enough
+        },
+        false => 0,
+    };
     let route = with_bare_mention(route(&message.content, bot_id.get(), &mentioned), has_something);
     // "Forget everything about me" is done here, not by the AI, so it works even when the AI is out of usage.
     if let (Route::Ask(question), Some(guild)) = (&route, message.guild_id)
+        && !from_bot
         && let Some(order) = memory::order(question)
     {
         let (guild, user) = (guild.get(), message.author.id.get());
@@ -347,10 +389,12 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                 memory::TROUBLE
             }
         };
-        return send(ctx, message, text).await;
+        return send(ctx, message, text, true, &[], None).await;
     }
     let mut gallery = None;
+    let mut pinged = Vec::new();
     let reply = match route {
+        Route::Purge if from_bot => return Ok(()),
         Route::Purge => {
             if let Err(e) = crate::purge::discord::on_mention(ctx, message).await {
                 eprintln!("purge: {e}");
@@ -358,7 +402,15 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
             return Ok(());
         }
         Route::Empty => "Mention me with a message and I'll answer!".to_owned(),
-        Route::Ask(question) => match (&data.ai, data.cooldowns.take(message.author.id.get(), now)) {
+        Route::Ask(question) => match (
+            &data.ai,
+            // Bots have their own limit, above (src/banter.rs).
+            if from_bot {
+                Ok(())
+            } else {
+                data.cooldowns.take(message.author.id.get(), now)
+            },
+        ) {
             (_, Err(seconds)) => format!("Slow down! Ask me again in {seconds} s."),
             (None, _) => "AI isn't set up on this bot: it needs a GEMINI_API_KEY (see .env.example).".to_owned(),
             (Some(ai), Ok(())) => {
@@ -422,20 +474,50 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                     prompt = pictures::with_profile_pictures(prompt, &whose);
                 }
                 // In a server she can also queue music she's asked for (src/music/wish.rs).
-                let answer = match message.guild_id {
-                    None => {
-                        let answer = ai.try_ask_about(PERSONALITY, &prompt, &shown, now).await;
-                        answer.unwrap_or_else(|why| why)
-                    }
+                let prompt = if from_bot {
+                    tokio::time::sleep(banter::PAUSE).await;
+                    banter::with_banter(&prompt, message.author.display_name(), turn)
+                } else {
+                    prompt
+                };
+                // A bot only gets talk: no music, whitelist, memory or other pings.
+                let answer = match message.guild_id.filter(|_| !from_bot) {
+                    None => match ai.try_ask_about(PERSONALITY, &prompt, &shown, now).await {
+                        // Named in the text, or it wouldn't hear (`hears`).
+                        Ok(answer) if from_bot => {
+                            pinged = vec![message.author.id.get()];
+                            format!("<@{}> {answer}", message.author.id)
+                        }
+                        Ok(answer) => answer,
+                        Err(_) if from_bot => return Ok(()),
+                        Err(why) => why,
+                    },
                     Some(guild) => {
-                        let answer =
-                            answer_in_server(ctx, message, data, ai, guild, (&question, &prompt, &shown), now).await;
-                        answer.unwrap_or_else(|why| why)
+                        let near: Vec<&serenity::Message> =
+                            [message].into_iter().chain(replied).chain(&messages).collect();
+                        let people = pings::people(ctx, guild, &near);
+                        let bots: Vec<u64> = people.iter().filter(|p| p.bot).map(|p| p.id).collect();
+                        let asked = Asked {
+                            question: &question,
+                            prompt: &prompt,
+                            shown: &shown,
+                            people,
+                        };
+                        match answer_in_server(ctx, message, data, ai, guild, asked, now).await {
+                            Ok((answer, who)) => {
+                                if who.iter().any(|id| bots.contains(id)) {
+                                    data.exchanges.opened(channel, now);
+                                }
+                                pinged = who;
+                                answer
+                            }
+                            Err(why) => why,
+                        }
                     }
                 };
                 // Asked for a picture of something: search before replying, so it's one message (src/images/).
                 let (mut answer, query) = images::split(&answer);
-                if let Some(query) = query {
+                if let Some(query) = query.filter(|_| !from_bot) {
                     match images::discord::find(&data.images, &query).await {
                         Ok(pictures) => gallery = Some(pictures),
                         Err(why) => answer = wish::with_note(&answer, &why),
@@ -446,7 +528,7 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
             }
         },
     };
-    send_with(ctx, message, &reply, gallery).await
+    send(ctx, message, &reply, !from_bot, &pinged, gallery).await
 }
 
 /// The names and links of the profile pictures a question is about, or `None` if it isn't about any.
@@ -478,17 +560,32 @@ fn profile_pictures(
     Some(found)
 }
 
+/// A question in a server, ready for the AI.
+struct Asked<'a> {
+    question: &'a str,
+    prompt: &'a str,
+    shown: &'a [ai::Picture],
+    /// Who the answer can ping.
+    people: Vec<pings::Person>,
+}
+
 /// Asks the AI in a server, where it also has a memory (`src/memory/`) and the music queue (`src/music/wish.rs`), and
-/// does what its hidden lines say (the Minecraft whitelist too: `src/whitelist.rs`). `Err` says why there's no answer.
+/// does what its hidden lines say (the Minecraft whitelist too: `src/whitelist.rs`). Returns the answer and whom it
+/// pings; `Err` says why there's no answer.
 async fn answer_in_server(
     ctx: &serenity::Context,
     message: &serenity::Message,
     data: &Data,
     ai: &ai::Ai<ai::gemini::Gemini>,
     guild: serenity::GuildId,
-    (question, prompt, shown): (&str, &str, &[ai::Picture]),
+    Asked {
+        question,
+        prompt,
+        shown,
+        people,
+    }: Asked<'_>,
     now: DateTime<Utc>,
-) -> Result<String, String> {
+) -> Result<(String, Vec<u64>), String> {
     let (server, user, today) = (guild.get(), message.author.id.get(), pacific_date(now));
     let recalled = data
         .db
@@ -503,8 +600,9 @@ async fn answer_in_server(
     let queue = player::queue_for_ai(&data.music, guild);
     let prompt = wish::with_queue(&prompt, queue.as_deref());
     let system = format!(
-        "{PERSONALITY}{}{}{}{}",
+        "{PERSONALITY}{}{}{}{}{}",
         memory::INSTRUCTIONS,
+        pings::INSTRUCTIONS,
         whitelist::INSTRUCTIONS,
         images::INSTRUCTIONS,
         wish::INSTRUCTIONS
@@ -516,6 +614,8 @@ async fn answer_in_server(
     let said: Vec<&str> = std::iter::once(question).chain(notes).collect();
     let (answer, names) = whitelist::split(&said.join("\n"), &answer);
     let (text, wish) = wish::split(question, &prompt, &answer);
+    // Only in her own words: a song's title in the note below mustn't ping anyone.
+    let (text, pinged) = pings::resolve(&text, &people);
     let missed = memory::missed_forgetting(question, &memory, &change);
     let forgets = !change.forget.is_empty();
     if !change.is_empty() {
@@ -526,7 +626,7 @@ async fn answer_in_server(
         if let Err(e) = saved {
             eprintln!("memory: {e}");
             if forgets {
-                return Ok(memory::TROUBLE.to_owned());
+                return Ok((memory::TROUBLE.to_owned(), Vec::new()));
             }
         }
     }
@@ -539,31 +639,33 @@ async fn answer_in_server(
         notes.push(player::grant(ctx, &data.music, place, message.author.id, wish).await);
     }
     if !notes.is_empty() {
-        return Ok(wish::with_note(&text, &notes.join("\n")));
+        return Ok((wish::with_note(&text, &notes.join("\n")), pinged));
     }
     if missed {
-        return Ok(memory::FORGOT_NOTHING.to_owned());
+        return Ok((memory::FORGOT_NOTHING.to_owned(), Vec::new()));
     }
     // Nothing but hidden lines: Discord refuses an empty message.
-    Ok(if text.is_empty() { "Hehe~".to_owned() } else { text })
+    let text = if text.is_empty() { "Hehe~".to_owned() } else { text };
+    Ok((text, pinged))
 }
 
-/// Replies to their message. It may ping the asker, but nobody else, whatever the AI writes.
-async fn send(ctx: &serenity::Context, message: &serenity::Message, reply: &str) -> serenity::Result<()> {
-    send_with(ctx, message, reply, None).await
-}
-
-/// [`send`], with pictures from the web to scroll through.
-async fn send_with(
+/// Replies to their message. It may ping `pinged`, and the asker if `ping_asker`, but nobody else, whatever the AI writes. `pictures`:
+/// ones from the web to scroll through (`src/images/`).
+async fn send(
     ctx: &serenity::Context,
     message: &serenity::Message,
     reply: &str,
+    ping_asker: bool,
+    pinged: &[u64],
     pictures: Option<images::discord::Shown>,
 ) -> serenity::Result<()> {
+    let allowed = serenity::CreateAllowedMentions::new()
+        .replied_user(ping_asker)
+        .users(pinged.iter().copied().map(serenity::UserId::new));
     let mut reply = serenity::CreateMessage::new()
         .content(fit_discord(reply))
         .reference_message(message)
-        .allowed_mentions(serenity::CreateAllowedMentions::new().replied_user(true));
+        .allowed_mentions(allowed);
     if let Some(pictures) = pictures {
         reply = reply.embed(pictures.embed).components(pictures.buttons);
     }
@@ -620,6 +722,19 @@ mod tests {
             route("<@111> should I purge my backlog?", BOT, &bot()),
             Route::Ask("should I purge my backlog?".into())
         );
+    }
+
+    #[test]
+    fn bots_are_heard_only_when_they_name_her_and_webhooks_never() {
+        assert!(hears(From::Person, true, false), "a reply is enough from a person");
+        assert!(!hears(From::Person, false, false));
+        assert!(hears(From::Bot, true, true));
+        assert!(
+            !hears(From::Bot, true, false),
+            "a bot's automatic reply isn't meant for her"
+        );
+        assert!(!hears(From::Nobody, true, true));
+        assert!(names("hey <@!111>", BOT) && names("<@111>", BOT) && !names("<@1112>", BOT));
     }
 
     #[test]

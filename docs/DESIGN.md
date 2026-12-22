@@ -154,8 +154,8 @@ and vx/dd/ee/instagramez were down or gave no video. A better file would need In
   again in a minute. A 429 that names neither quota says a few minutes, without blocking the day. The log has the real
   reason ("AI: Gemini refused with HTTP ...") (#76). `GEMINI_DAILY_LIMIT`, when set, stops the bot by itself
   first. Pacific midnight is computed with the US daylight-saving rules (`src/ai/quota.rs`), no time-zone database.
-- **Abuse:** up to 5 questions per person in any 60 seconds (#69); a reply can ping only the asker, so a model
-  reply can't ping anyone else; the reply fits Discord's 2,000 characters. A question can be as long as a Discord message.
+- **Abuse:** up to 5 questions per person in any 60 seconds (#69); a reply can ping only the asker and up to
+  3 people it was asked to (Pings); the reply fits Discord's 2,000 characters. A question can be as long as a Discord message.
 - **Shape:** `ai::Model` is the one thing that calls out; `Ai::ask` holds the quota logic. Tests use a fake `Model`.
 
 ## Hosting
@@ -194,7 +194,7 @@ Runs on Nathan's TrueNAS home server as a container, deployed like Honed and Dai
 - **Cooldown:** up to 5 questions per person in any 60 seconds, by hand (poise's covers commands only). Quick
   follow-ups are normal, so only a sixth question inside the minute gets "Slow down!", with the wait until the
   oldest of the five is a minute old; a refused question isn't counted (#69, replaced a flat 10 s wait). The bot replies to the message and may
-  ping the asker, but no one else.
+  ping the asker, and whoever they ask it to (Pings).
 
 ## Pictures (#73)
 
@@ -237,6 +237,25 @@ through up to 20. Matt's idea (Dec 21): free, and no card needed to sign up.
 - **Replies to the pictures don't summon her** (Matt, Dec 21), like replies to link posts, unless they @-mention her. Then
   she sees the picture that's showing. The message is recognised by the line under the picture (`is_footer`).
 - **The buttons** work for anyone, for the last 200 searches, until the bot restarts.
+
+## Pings (#79)
+
+`src/pings.rs`: asked to ("ping Matt, dinner's ready"), she pings people and other bots in the server. The AI writes
+`@Matt`, and the bot turns it into a real ping.
+
+- **Who:** anyone in the conversation (the question, the message it replies to, the last 15), then the server's members as
+  far as Discord shows them to the bot (in a big server, mostly those online). By server nickname, display name,
+  username or first name. A name two people share goes to the one in the conversation, or to nobody.
+- **Never @everyone, @here or roles:** a reply allows only the user IDs found, at most 3, whatever the AI writes.
+- Song titles and other notes under her reply never ping.
+- **Bots go back and forth** (`src/banter.rs`): asked to ping another bot, she starts an exchange, and she answers a bot that
+  @-mentions her in its text (a bot's bare reply doesn't count), naming it back. Nathan's rule: **at most 5 messages each**,
+  the first included. Each bot keeps its own count per channel and goes quiet at the limit, so it ends whatever the other
+  does. Only a person sets off a new one, or 10 quiet minutes. 3 seconds between messages. A full exchange between two of
+  her costs 10 Gemini requests.
+- A bot gets only talk: no music, whitelist, memory or purge. When the AI can't answer, she's silent. Webhooks are never
+  answered: purge posts its copies through one.
+- Checking a change: `cargo test real_pings -- --ignored --nocapture`, or `real_banter` for two of her talking.
 
 ## Memory (#71)
 
