@@ -313,7 +313,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "asks Gemini"]
     async fn real_requests_are_understood() {
-        use crate::ai::Model;
+        use crate::ai::{AiError, Model};
         dotenvy::dotenv().ok();
         let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
         let gemini = crate::ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
@@ -324,7 +324,7 @@ mod tests {
             let prompt = with_queue(&format!("Nathan says to you: {text}"), Some(waiting));
             // The free tier allows only so many a minute.
             let mut answer = gemini.generate(&system, &prompt, &[]).await;
-            while matches!(answer, Err(crate::ai::AiError::Busy | crate::ai::AiError::RateLimited)) {
+            while matches!(answer, Err(AiError::Busy | AiError::Overloaded | AiError::RateLimited)) {
                 tokio::time::sleep(std::time::Duration::from_secs(15)).await;
                 answer = gemini.generate(&system, &prompt, &[]).await;
             }

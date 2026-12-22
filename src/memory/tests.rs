@@ -428,7 +428,7 @@ async fn real_answers_feel_right() {
         let prompt = with_memory(&format!("{chat}Sam says to you: {text}"), &memory, "Sam", today());
         let prompt = crate::music::wish::with_queue(&prompt, None);
         let mut answer = gemini.generate(&system, &prompt, &[]).await;
-        while matches!(answer, Err(AiError::Busy | AiError::RateLimited)) {
+        while matches!(answer, Err(AiError::Busy | AiError::Overloaded | AiError::RateLimited)) {
             tokio::time::sleep(std::time::Duration::from_secs(15)).await;
             answer = gemini.generate(&system, &prompt, &[]).await;
         }

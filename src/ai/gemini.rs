@@ -68,15 +68,22 @@ pub fn classify_error(status: u16, body: &str) -> AiError {
         429 if says(&["perminute", "per_minute", "per minute", "rate_limit_exceeded"]) => AiError::Busy,
         429 => AiError::RateLimited,
         401 | 403 => AiError::KeyRejected,
-        408 | 500..=599 => AiError::Busy,
-        _ => {
-            let message = serde_json::from_str::<Value>(body)
-                .ok()
-                .and_then(|v| v["error"]["message"].as_str().map(str::to_owned))
-                .unwrap_or_default();
-            AiError::Failed(format!("HTTP {status}: {message}"))
-        }
+        408 | 500..=599 => AiError::Overloaded,
+        _ => AiError::Failed(format!("HTTP {status}: {}", message(body))),
     }
+}
+
+/// What Google says went wrong.
+fn message(body: &str) -> String {
+    let body = serde_json::from_str::<Value>(body).unwrap_or_default();
+    body["error"]["message"].as_str().unwrap_or_default().to_owned()
+}
+
+/// A line for the log about a failed response, so a per-minute limit and an overloaded Google can be told apart.
+fn log_line(status: u16, error: &AiError, body: &str) -> String {
+    let message = message(body).split_whitespace().collect::<Vec<_>>().join(" ");
+    let message = crate::mentions::shorten(&message, 300);
+    format!("AI: Gemini refused with HTTP {status}, {error:?}: {message}")
 }
 
 /// A Gemini client. The key goes in a header, never in the URL, so it can't leak into an error message.
@@ -116,7 +123,12 @@ impl Model for Gemini {
             if status == 200 {
                 parse_reply(&body)
             } else {
-                Err(classify_error(status, &body))
+                let error = classify_error(status, &body);
+                // `Failed` is logged by its caller.
+                if !matches!(error, AiError::Failed(_)) {
+                    eprintln!("{}", log_line(status, &error, &body));
+                }
+                Err(error)
             }
         }
     }
@@ -225,7 +237,12 @@ mod tests {
     fn other_statuses() {
         assert_eq!(classify_error(403, "{}"), AiError::KeyRejected);
         assert_eq!(classify_error(401, "{}"), AiError::KeyRejected);
-        assert_eq!(classify_error(503, "{}"), AiError::Busy);
+        assert_eq!(classify_error(503, "{}"), AiError::Overloaded);
+        let body = r#"{"error":{"message":"The model is\n overloaded."}}"#;
+        assert_eq!(
+            log_line(503, &AiError::Overloaded, body),
+            "AI: Gemini refused with HTTP 503, Overloaded: The model is overloaded."
+        );
         assert_eq!(
             classify_error(400, r#"{"error":{"message":"bad model"}}"#),
             AiError::Failed("HTTP 400: bad model".to_owned())

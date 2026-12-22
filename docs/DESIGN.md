@@ -148,8 +148,10 @@ and vx/dd/ee/instagramez were down or gave no video. A better file would need In
   thinking off (Google's queue, not thinking), past the bot's 60 s timeout.
 - **Out of usage:** Gemini's daily quota resets at midnight Pacific. When a 429 names the daily quota, the bot (as
   Hu Tao) says good night for the day, with the reset time (a Discord timestamp, shown in each reader's own zone) and makes
-  no more calls until then. A per-minute 429 or a 5xx says "busy, try again in a minute". A 429 that names neither
-  says "out of usage for now" without blocking the day. `GEMINI_DAILY_LIMIT`, when set, stops the bot by itself
+  no more calls until then. A 5xx (Google overloaded) is retried once after 2 s, which
+  counts as a request too. A per-minute 429 isn't: it lasts longer. If it still fails she says, in character, to ask
+  again in a minute. A 429 that names neither quota says a few minutes, without blocking the day. The log has the real
+  reason ("AI: Gemini refused with HTTP ...") (#76). `GEMINI_DAILY_LIMIT`, when set, stops the bot by itself
   first. Pacific midnight is computed with the US daylight-saving rules (`src/ai/quota.rs`), no time-zone database.
 - **Abuse:** up to 5 questions per person in any 60 seconds (#69); a reply can ping only the asker, so a model
   reply can't ping anyone else; the reply fits Discord's 2,000 characters. A question can be as long as a Discord message.
