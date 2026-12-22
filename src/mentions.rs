@@ -560,6 +560,18 @@ fn profile_pictures(
     Some(found)
 }
 
+/// Everything she's told in a server: who she is, and what she can do there.
+fn server_instructions() -> String {
+    format!(
+        "{PERSONALITY}{}{}{}{}{}",
+        memory::INSTRUCTIONS,
+        pings::INSTRUCTIONS,
+        whitelist::INSTRUCTIONS,
+        images::INSTRUCTIONS,
+        wish::INSTRUCTIONS
+    )
+}
+
 /// A question in a server, ready for the AI.
 struct Asked<'a> {
     question: &'a str,
@@ -599,15 +611,7 @@ async fn answer_in_server(
     let prompt = memory::with_memory(prompt, &memory, message.author.display_name(), today);
     let queue = player::queue_for_ai(&data.music, guild);
     let prompt = wish::with_queue(&prompt, queue.as_deref());
-    let system = format!(
-        "{PERSONALITY}{}{}{}{}{}",
-        memory::INSTRUCTIONS,
-        pings::INSTRUCTIONS,
-        whitelist::INSTRUCTIONS,
-        images::INSTRUCTIONS,
-        wish::INSTRUCTIONS
-    );
-    let answer = ai.try_ask_about(&system, &prompt, shown, now).await?;
+    let answer = ai.try_ask_about(&server_instructions(), &prompt, shown, now).await?;
     let (answer, change) = memory::split(question, &answer, &memory, today);
     // A username can come from their notes too: "whitelist me" from someone who told her theirs before.
     let notes = memory.person.iter().map(|note| note.text.as_str());
@@ -685,6 +689,77 @@ mod tests {
 
     fn bot() -> Vec<(u64, String)> {
         vec![(BOT, "Hu Tao".to_owned())]
+    }
+
+    /// The sentences of `text`, without case or punctuation. Short ones ("Well hello there!") are anyone's.
+    fn sentences(text: &str) -> Vec<String> {
+        let plain = |s: &str| {
+            let s = s.to_lowercase().replace(|c: char| !c.is_alphanumeric() && c != ' ', "");
+            s.split_whitespace().map(str::to_owned).collect::<Vec<_>>()
+        };
+        let all = text.split(['.', '!', '?', '\n']).map(plain);
+        all.filter(|words| words.len() >= 4)
+            .map(|words| words.join(" "))
+            .collect()
+    }
+
+    /// What she says in the examples of her instructions, without the hidden lines.
+    fn example_answers(instructions: &str) -> Vec<String> {
+        let answers = instructions.split("You write:\n").skip(1);
+        let answers = answers.map(|rest| rest.split("\n\n").next().unwrap_or(rest));
+        let seen = answers.flat_map(str::lines).filter(|line| {
+            let mark = line.split(':').next().unwrap_or("");
+            !(line.contains(':') && !mark.is_empty() && mark.chars().all(|c| c.is_ascii_uppercase()))
+        });
+        seen.flat_map(sentences).collect()
+    }
+
+    #[test]
+    fn finds_the_answers_in_the_examples() {
+        let text = "Hi:\n\nSomeone says: x\nYou write:\nThe sky's own lantern rite! Ooh.\nIMAGE: the northern lights here\n\nMore words that aren't one.";
+        assert_eq!(example_answers(text), ["the skys own lantern rite"]);
+        assert!(example_answers(&server_instructions()).len() >= 10);
+    }
+
+    /// How often she repeats an example from her instructions, with the real Gemini:
+    /// `cargo test real_parroting -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "asks Gemini"]
+    async fn real_parroting() {
+        use crate::ai::Model;
+        dotenvy::dotenv().ok();
+        let key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY in .env");
+        let gemini = ai::gemini::Gemini::new(key, crate::config::DEFAULT_GEMINI_MODEL.into());
+        let system = server_instructions();
+        let examples = example_answers(&system);
+        let today = "2026-03-02".parse().unwrap();
+        let ask = async |text: &str| {
+            let prompt = memory::with_memory(&prompt(&[], "Sam", text, utc(NOW)), &Memory::default(), "Sam", today);
+            let answer = gemini.generate(&system, &wish::with_queue(&prompt, None), &[]).await;
+            let answer = answer.unwrap_or_else(|e| format!("({e:?})"));
+            let copied = sentences(&answer).iter().any(|s| examples.contains(s));
+            println!(
+                "{} {text}\n    {}",
+                if copied { "COPIED" } else { "      " },
+                answer.replace('\n', " / ")
+            );
+            copied
+        };
+        let copies = tokio::join!(
+            ask("what do you think of matt?"),
+            ask("what do you think of Priya?"),
+            ask("ping matt and tell him dinner is ready"),
+            ask("I just started learning guitar, any tips?"),
+            ask("we do game night every friday here"),
+            ask("can I join the minecraft server?"),
+            ask("whitelist me, I'm Mossy_Oak7"),
+            ask("show me a picture of the northern lights"),
+            ask("show me a picture of oranges"),
+            ask("add bohemian rhapsody"),
+            ask("empty the queue"),
+            ask("any songs you'd recommend for the gym?"),
+        );
+        println!("{copies:?}");
     }
 
     #[test]
