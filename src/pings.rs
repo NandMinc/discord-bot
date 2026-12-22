@@ -191,6 +191,9 @@ mod tests {
         ] {
             assert_eq!(ping(text), (text.to_owned(), vec![]), "{text}");
         }
+        // A tag that's there already, even if someone is called that.
+        let seven = [person(8, &["7"], true)];
+        assert_eq!(resolve("<@7> @7", &seven).0, "<@7> <@8>");
     }
 
     #[test]
