@@ -523,6 +523,8 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                         Err(why) => answer = wish::with_note(&answer, &why),
                     }
                 }
+                // Asked the time somewhere: the bot fills it in (src/time.rs).
+                let answer = crate::time::fill(&answer, now);
                 drop(typing);
                 answer
             }
@@ -562,7 +564,7 @@ fn profile_pictures(
 
 /// Goes after all the examples. They hold no ready-made replies: she used to repeat those word for word, whatever the
 /// rules said (#88). Check with `real_parroting`.
-const OWN_WORDS: &str = "
+pub const OWN_WORDS: &str = "
 
 YOUR OWN WORDS:
 
@@ -574,11 +576,12 @@ lines in capitals, like PLAY:, stay exactly as shown.";
 /// Everything she's told in a server: who she is, and what she can do there.
 pub fn server_instructions() -> String {
     format!(
-        "{PERSONALITY}{}{}{}{}{}{OWN_WORDS}",
+        "{PERSONALITY}{}{}{}{}{}{}{OWN_WORDS}",
         memory::INSTRUCTIONS,
         pings::INSTRUCTIONS,
         whitelist::INSTRUCTIONS,
         images::INSTRUCTIONS,
+        crate::time::INSTRUCTIONS,
         wish::INSTRUCTIONS
     )
 }

@@ -17,6 +17,7 @@ mod pings;
 mod purge;
 mod register;
 mod roles;
+mod time;
 mod whitelist;
 mod x;
 

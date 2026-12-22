@@ -10,6 +10,7 @@ mod ping;
 mod roles;
 mod roll;
 mod summarize;
+mod time;
 
 use crate::{Data, Error};
 
@@ -32,6 +33,7 @@ pub fn all() -> Vec<poise::Command<Data, Error>> {
         roles::removerole(),
         roll::roll_command(),
         summarize::summarize(),
+        time::time(),
     ]
 }
 
