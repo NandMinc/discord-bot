@@ -24,6 +24,7 @@ use crate::ai::quota::pacific_date;
 use crate::db::Db;
 use crate::memory::{self, Memory};
 use crate::music::{player, wish};
+use crate::pictures;
 use crate::{Data, ai};
 
 /// The AI's personality: plain text, built into the bot. Edit `src/personality.txt` and rebuild to change it.
@@ -143,10 +144,10 @@ pub fn links_for(content: &str, replied_to: Option<&str>) -> Vec<Link> {
     links
 }
 
-/// A bare mention with links to read (say, in reply to someone's post) asks what she thinks of them.
-pub fn with_bare_mention(route: Route, has_links: bool) -> Route {
+/// A bare mention with links or pictures (say, in reply to someone's post) asks what she thinks of them.
+pub fn with_bare_mention(route: Route, has_something: bool) -> Route {
     match route {
-        Route::Empty if has_links => Route::Ask("What do you think of this?".to_owned()),
+        Route::Empty if has_something => Route::Ask("What do you think of this?".to_owned()),
         route => route,
     }
 }
@@ -170,8 +171,8 @@ pub fn with_links(prompt: String, read: &[(Link, Option<String>)]) -> String {
         })
         .collect();
     format!(
-        "{prompt}\n\nThe posts they linked, as far as you could read them. You can't watch videos or see pictures, so \
-         go by this, and never make up what a post shows:\n{}",
+        "{prompt}\n\nThe posts they linked, as far as you could read them. You can't watch the videos or see the \
+         pictures in those posts, so go by this, and never make up what a post shows:\n{}",
         lines.join("\n")
     )
 }
@@ -318,13 +319,16 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
         return Ok(());
     }
     let links = links_for(&message.content, replied.map(|m| m.content.as_str()));
+    let own_pictures = pictures::links(&message.attachments);
+    let replied_pictures = replied.map(|m| pictures::links(&m.attachments)).unwrap_or_default();
+    let has_something = !(links.is_empty() && own_pictures.is_empty() && replied_pictures.is_empty());
     let mentioned: Vec<(u64, String)> = message
         .mentions
         .iter()
         .map(|user| (user.id.get(), user.display_name().to_owned()))
         .collect();
     let now = Utc::now();
-    let route = with_bare_mention(route(&message.content, bot_id.get(), &mentioned), !links.is_empty());
+    let route = with_bare_mention(route(&message.content, bot_id.get(), &mentioned), has_something);
     // "Forget everything about me" is done here, not by the AI, so it works even when the AI is out of usage.
     if let (Route::Ask(question), Some(guild)) = (&route, message.guild_id)
         && let Some(order) = memory::order(question)
@@ -357,13 +361,24 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                 // Context: the messages just before this one. Without them (no permission to read history, or
                 // Discord unreachable) the bot still answers the question on its own.
                 let earlier = serenity::GetMessages::new().before(message.id).limit(CONTEXT_MESSAGES);
-                let history: Vec<Line> = match message.channel_id.messages(&ctx.http, earlier).await {
-                    Ok(messages) => messages.iter().map(|m| line(m, bot_id)).collect(),
-                    Err(e) => {
+                let messages = message
+                    .channel_id
+                    .messages(&ctx.http, earlier)
+                    .await
+                    .unwrap_or_else(|e| {
                         eprintln!("Couldn't read the channel's recent messages: {e}");
                         Vec::new()
-                    }
+                    });
+                let history: Vec<Line> = messages.iter().map(|m| line(m, bot_id)).collect();
+                // Replying to one of her answers: the message that answer replied to, if it's still in view.
+                let answered = || {
+                    let answer = replied.filter(|m| m.author.id == bot_id)?;
+                    let id = answer.message_reference.as_ref()?.message_id?;
+                    let asked = messages.iter().find(|m| m.id == id)?;
+                    Some(pictures::links(&asked.attachments))
                 };
+                let shown = pictures::about(own_pictures, replied_pictures, || answered().unwrap_or_default());
+                let (shown, missing) = pictures::read(&shown).await;
                 let mut read = Vec::new();
                 for link in links {
                     let what = match &link {
@@ -373,11 +388,16 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                     read.push((link, what));
                 }
                 let prompt = with_links(prompt(&history, message.author.display_name(), &question, now), &read);
+                let prompt = pictures::with_pictures(prompt, shown.len(), missing);
                 // In a server she can also queue music she's asked for (src/music/wish.rs).
                 let answer = match message.guild_id {
-                    None => ai.ask(PERSONALITY, &prompt, now).await,
+                    None => {
+                        let answer = ai.try_ask_about(PERSONALITY, &prompt, &shown, now).await;
+                        answer.unwrap_or_else(|why| why)
+                    }
                     Some(guild) => {
-                        let answer = answer_in_server(ctx, message, data, ai, guild, (&question, &prompt), now).await;
+                        let answer =
+                            answer_in_server(ctx, message, data, ai, guild, (&question, &prompt, &shown), now).await;
                         answer.unwrap_or_else(|why| why)
                     }
                 };
@@ -397,7 +417,7 @@ async fn answer_in_server(
     data: &Data,
     ai: &ai::Ai<ai::gemini::Gemini>,
     guild: serenity::GuildId,
-    (question, prompt): (&str, &str),
+    (question, prompt, shown): (&str, &str, &[ai::Picture]),
     now: DateTime<Utc>,
 ) -> Result<String, String> {
     let (server, user, today) = (guild.get(), message.author.id.get(), pacific_date(now));
@@ -414,7 +434,7 @@ async fn answer_in_server(
     let queue = player::queue_for_ai(&data.music, guild);
     let prompt = wish::with_queue(&prompt, queue.as_deref());
     let system = format!("{PERSONALITY}{}{}", memory::INSTRUCTIONS, wish::INSTRUCTIONS);
-    let answer = ai.try_ask(&system, &prompt, now).await?;
+    let answer = ai.try_ask_about(&system, &prompt, shown, now).await?;
     let (answer, change) = memory::split(question, &answer, &memory, today);
     let (text, wish) = wish::split(question, &prompt, &answer);
     let missed = memory::missed_forgetting(question, &memory, &change);

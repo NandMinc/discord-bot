@@ -193,6 +193,19 @@ Runs on Nathan's TrueNAS home server as a container, deployed like Honed and Dai
   oldest of the five is a minute old; a refused question isn't counted (#69, replaced a flat 10 s wait). The bot replies to the message and may
   ping the asker, but no one else.
 
+## Pictures (#73)
+
+`src/pictures.rs`: pinged with pictures, or in reply to a message with some, the AI sees them (at most 4). Replying to
+one of her answers shows her the pictures that answer was about, if that message is among the last 15. A bare
+@-mention with a picture asks what she thinks of it.
+
+- They come through Discord's image proxy as WebP, at most 1536 pixels on the longest side: smaller, and a GIF becomes a
+  still, since Gemini can't read GIFs. They go to Gemini inside the request (`inlineData`), before the text.
+- One that can't be read is mentioned to the AI, so she says so instead of guessing.
+- Not seen: videos, stickers, pictures from a link's preview, and pictures in the recent chat nobody pinged her with.
+- **The pictures go to Google**, like the question. They're never stored by the bot.
+- Checking a change: `PICTURE=some.png cargo test real_picture -- --ignored --nocapture`.
+
 ## Memory (#71)
 
 `src/memory/`: what Hu Tao remembers, per server. Nathan's rules (Dec 21): on by default, she should feel smart and

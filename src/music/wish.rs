@@ -323,10 +323,10 @@ mod tests {
         let ask = async |text: &str| {
             let prompt = with_queue(&format!("Nathan says to you: {text}"), Some(waiting));
             // The free tier allows only so many a minute.
-            let mut answer = gemini.generate(&system, &prompt).await;
+            let mut answer = gemini.generate(&system, &prompt, &[]).await;
             while matches!(answer, Err(crate::ai::AiError::Busy | crate::ai::AiError::RateLimited)) {
                 tokio::time::sleep(std::time::Duration::from_secs(15)).await;
-                answer = gemini.generate(&system, &prompt).await;
+                answer = gemini.generate(&system, &prompt, &[]).await;
             }
             let answer = answer.unwrap();
             let (seen, wish) = split(text, &prompt, &answer);

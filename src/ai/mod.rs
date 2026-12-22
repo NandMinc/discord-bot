@@ -31,10 +31,23 @@ pub enum AiError {
     Failed(String),
 }
 
+/// A picture that goes with a question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// Its type, like `image/png`.
+    pub mime: &'static str,
+    pub data: Vec<u8>,
+}
+
 /// Something that answers a question, following `system`: the instructions for its voice and its job (`/chat`
 /// and `/summarize` each pass their own). Gemini in the bot; a fake in tests.
 pub trait Model: Sync {
-    fn generate(&self, system: &str, prompt: &str) -> impl Future<Output = Result<String, AiError>> + Send;
+    fn generate(
+        &self,
+        system: &str,
+        prompt: &str,
+        pictures: &[Picture],
+    ) -> impl Future<Output = Result<String, AiError>> + Send;
 }
 
 /// A model and the day's quota.
@@ -60,10 +73,21 @@ impl<M: Model> Ai<M> {
     /// Like [`Ai::ask`], but tells the answer (`Ok`) from the message saying why there isn't one (`Err`), for
     /// callers that wrap the answer in something of their own.
     pub async fn try_ask(&self, system: &str, prompt: &str, now: DateTime<Utc>) -> Result<String, String> {
+        self.try_ask_about(system, prompt, &[], now).await
+    }
+
+    /// Like [`Ai::try_ask`], with pictures the question is about.
+    pub async fn try_ask_about(
+        &self,
+        system: &str,
+        prompt: &str,
+        pictures: &[Picture],
+        now: DateTime<Utc>,
+    ) -> Result<String, String> {
         if let Err(out) = self.quota.lock().expect("quota lock").take(now) {
             return Err(out_of_usage(out.resets_at));
         }
-        match self.model.generate(system, prompt).await {
+        match self.model.generate(system, prompt, pictures).await {
             Ok(answer) => Ok(answer),
             Err(AiError::OutOfUsageToday) => {
                 self.quota.lock().expect("quota lock").mark_exhausted(now);
@@ -127,7 +151,7 @@ mod tests {
     }
 
     impl Model for Fake {
-        fn generate(&self, _system: &str, _prompt: &str) -> impl Future<Output = Result<String, AiError>> + Send {
+        fn generate(&self, _: &str, _: &str, _: &[Picture]) -> impl Future<Output = Result<String, AiError>> + Send {
             self.calls.fetch_add(1, Ordering::SeqCst);
             std::future::ready(self.result.clone())
         }
@@ -151,8 +175,14 @@ mod tests {
     struct Echo;
 
     impl Model for Echo {
-        fn generate(&self, system: &str, prompt: &str) -> impl Future<Output = Result<String, AiError>> + Send {
-            std::future::ready(Ok(format!("{system} | {prompt}")))
+        fn generate(
+            &self,
+            system: &str,
+            prompt: &str,
+            pictures: &[Picture],
+        ) -> impl Future<Output = Result<String, AiError>> + Send {
+            let seen = " + picture".repeat(pictures.len());
+            std::future::ready(Ok(format!("{system} | {prompt}{seen}")))
         }
     }
 
@@ -160,6 +190,12 @@ mod tests {
     async fn passes_the_instructions_and_question_to_the_model() {
         let ai = Ai::new(Echo, None);
         assert_eq!(ai.ask("Be a pirate.", "hi", utc(NOW)).await, "Be a pirate. | hi");
+        let picture = Picture {
+            mime: "image/png",
+            data: vec![1],
+        };
+        let answer = ai.try_ask_about("a", "b", &[picture], utc(NOW)).await;
+        assert_eq!(answer.unwrap(), "a | b + picture");
     }
 
     #[tokio::test]

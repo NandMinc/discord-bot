@@ -10,6 +10,7 @@ mod memory;
 mod mentions;
 mod meow;
 mod music;
+mod pictures;
 mod purge;
 mod register;
 mod roles;
