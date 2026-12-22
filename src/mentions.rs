@@ -108,13 +108,14 @@ pub fn is_link_post(text: &str) -> bool {
 }
 
 /// Whether to stay quiet about a message that pings the bot only because it replies to the bot's link post
-/// (`replied_to`: the author and text of the message it replies to). Naming the bot in the text still gets an answer.
-pub fn ignores_reply(content: &str, bot_id: u64, replied_to: Option<(u64, &str)>) -> bool {
+/// or its pictures from the web (`replied_to`: the author and text of the message it replies to; `pictures`: whether that
+/// shows such pictures). Naming the bot in the text still gets an answer.
+pub fn ignores_reply(content: &str, bot_id: u64, replied_to: Option<(u64, &str)>, pictures: bool) -> bool {
     let Some((author, text)) = replied_to else {
         return false;
     };
     let names_bot = content.contains(&format!("<@{bot_id}>")) || content.contains(&format!("<@!{bot_id}>"));
-    author == bot_id && is_link_post(text) && !names_bot
+    author == bot_id && (pictures || is_link_post(text)) && !names_bot
 }
 
 /// The posts linked in a question and in the message it replies to, in that order, without repeats, at most
@@ -311,7 +312,9 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
     }
     let replied = message.referenced_message.as_deref();
     let replied_to = replied.map(|m| (m.author.id.get(), m.content.as_str()));
-    if ignores_reply(&message.content, bot_id.get(), replied_to) {
+    // The picture from the web that's showing in the message they reply to (src/images/).
+    let web_picture = replied.and_then(images::discord::showing);
+    if ignores_reply(&message.content, bot_id.get(), replied_to, web_picture.is_some()) {
         return Ok(());
     }
     if !answers_in(&data.db, message.channel_id.get()).await {
@@ -319,7 +322,10 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
     }
     let links = links_for(&message.content, replied.map(|m| m.content.as_str()));
     let own_pictures = pictures::links(&message.attachments);
-    let replied_pictures = replied.map(|m| pictures::links(&m.attachments)).unwrap_or_default();
+    let mut replied_pictures = replied.map(|m| pictures::links(&m.attachments)).unwrap_or_default();
+    if replied.is_some_and(|m| m.author.id == bot_id) {
+        replied_pictures.extend(web_picture.and_then(pictures::embedded));
+    }
     let has_something = !(links.is_empty() && own_pictures.is_empty() && replied_pictures.is_empty());
     let mentioned: Vec<(u64, String)> = message
         .mentions
@@ -779,13 +785,41 @@ mod tests {
 
     #[test]
     fn a_reply_to_a_link_post_is_ignored_unless_it_names_the_bot() {
-        assert!(ignores_reply("lmao", BOT, Some((BOT, LINK_POST))));
-        assert!(!ignores_reply("<@111> is this real?", BOT, Some((BOT, LINK_POST))));
-        assert!(!ignores_reply("<@!111> is this real?", BOT, Some((BOT, LINK_POST))));
+        assert!(ignores_reply("lmao", BOT, Some((BOT, LINK_POST)), false));
+        assert!(!ignores_reply(
+            "<@111> is this real?",
+            BOT,
+            Some((BOT, LINK_POST)),
+            false
+        ));
+        assert!(!ignores_reply(
+            "<@!111> is this real?",
+            BOT,
+            Some((BOT, LINK_POST)),
+            false
+        ));
         // Replies to her answers, to other people, or no reply at all: as before.
-        assert!(!ignores_reply("tell me more", BOT, Some((BOT, "Hehe~ try Hades."))));
-        assert!(!ignores_reply("lmao", BOT, Some((222, LINK_POST))));
-        assert!(!ignores_reply("<@111> hi", BOT, None));
+        assert!(!ignores_reply(
+            "tell me more",
+            BOT,
+            Some((BOT, "Hehe~ try Hades.")),
+            false
+        ));
+        assert!(!ignores_reply("lmao", BOT, Some((222, LINK_POST)), false));
+        assert!(!ignores_reply("<@111> hi", BOT, None, false));
+    }
+
+    #[test]
+    fn a_reply_to_pictures_from_the_web_is_ignored_unless_it_names_the_bot() {
+        let said = "Fresh from the orchard!";
+        assert!(ignores_reply("yum", BOT, Some((BOT, said)), true));
+        assert!(!ignores_reply(
+            "<@111> what kind is that?",
+            BOT,
+            Some((BOT, said)),
+            true
+        ));
+        assert!(!ignores_reply("yum", BOT, Some((222, said)), true), "another bot's");
     }
 
     #[test]

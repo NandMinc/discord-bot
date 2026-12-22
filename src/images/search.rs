@@ -10,11 +10,11 @@ use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::{Url, redirect};
 use serde_json::Value;
 
-use super::{Gallery, Image, Images, MAX_IMAGES};
+use super::{GOOGLE, Gallery, Image, Images, MAX_IMAGES, OPENVERSE};
 
 /// Its light Google Images engine: the same pictures and price as the full one, usually sooner (1 to 7 s against 3 to 7).
 const SERPAPI: &str = "https://serpapi.com/search.json";
-const OPENVERSE: &str = "https://api.openverse.org/v1/images/";
+const OPENVERSE_URL: &str = "https://api.openverse.org/v1/images/";
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
@@ -126,14 +126,16 @@ pub async fn search(images: &Images, query: &str) -> Result<Gallery, String> {
             ("api_key", key),
         ];
         match ask(SERPAPI, &asked).await.and_then(|body| read_serpapi(&body)) {
-            Ok(found) => return Ok(gallery("Google Images", found)),
+            Ok(found) => return Ok(gallery(GOOGLE, found)),
             Err(why) => eprintln!("images: SerpApi: {why}. Asking Openverse."),
         }
     }
     let size = MAX_IMAGES.to_string();
     let asked = [("q", query), ("page_size", &size), ("mature", "false")];
-    let found = ask(OPENVERSE, &asked).await.and_then(|body| read_openverse(&body))?;
-    Ok(gallery("Openverse", found))
+    let found = ask(OPENVERSE_URL, &asked)
+        .await
+        .and_then(|body| read_openverse(&body))?;
+    Ok(gallery(OPENVERSE, found))
 }
 
 async fn ask(url: &str, asked: &[(&str, &str)]) -> Result<Value, String> {

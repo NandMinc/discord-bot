@@ -8,7 +8,7 @@ use serenity::{
     CreateInteractionResponseMessage, EditInteractionResponse,
 };
 
-use super::{BUTTON, Gallery, Images, button_id, neighbours, read_button, search};
+use super::{BUTTON, Gallery, Images, button_id, is_footer, neighbours, read_button, search};
 use crate::{Data, Error};
 
 /// The parts of a message that show a picture.
@@ -66,6 +66,12 @@ async fn show(gallery: &Gallery, id: u64, index: usize) -> Shown {
         Vec::new()
     };
     Shown { embed, buttons }
+}
+
+/// The picture a message is showing, if it's one of these.
+pub fn showing(message: &serenity::Message) -> Option<&serenity::EmbedImage> {
+    let ours = |e: &&serenity::Embed| e.footer.as_ref().is_some_and(|f| is_footer(&f.text));
+    message.embeds.iter().find(ours)?.image.as_ref()
 }
 
 /// Handles the buttons. Problems go to the log.

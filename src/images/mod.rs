@@ -10,6 +10,9 @@ pub mod search;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+const GOOGLE: &str = "Google Images";
+const OPENVERSE: &str = "Openverse";
+const SOURCES: [&str; 2] = [GOOGLE, OPENVERSE];
 const MARK: &str = "IMAGE:";
 /// A longer search than this is cut.
 pub const MAX_QUERY_CHARS: usize = 100;
@@ -114,6 +117,14 @@ impl Gallery {
             credit => format!("{place} · {}", crate::mentions::shorten(credit, 100)),
         }
     }
+}
+
+/// Whether a line is [`Gallery::footer`]: how these messages are recognised, after a restart too.
+fn is_footer(line: &str) -> bool {
+    let mut parts = line.split(" · ");
+    let place = parts.next().and_then(|p| p.split_once('/'));
+    place.is_some_and(|(n, of)| n.parse::<usize>().is_ok() && of.parse::<usize>().is_ok())
+        && parts.next().is_some_and(|source| SOURCES.contains(&source))
 }
 
 /// The searches whose buttons still work, and the key for new ones. Kept in memory: after a restart the old buttons say
@@ -236,6 +247,11 @@ mod tests {
     fn the_footer_says_where_it_is_from() {
         assert_eq!(gallery(2).footer(0), "1/2 · Google Images · Orchard Weekly");
         assert_eq!(gallery(2).footer(1), "2/2 · Google Images");
+        assert!(is_footer(&gallery(2).footer(0)) && is_footer(&gallery(1).footer(0)));
+        assert!(is_footer("3/20 · Openverse · mc559, CC BY 2.0"));
+        for other in ["", "Google Images", "1/2", "1/2 · Spotify", "a/b · Openverse"] {
+            assert!(!is_footer(other), "{other}");
+        }
     }
 
     /// The real Gemini, by hand: `cargo test real_picture_requests -- --ignored --nocapture`. Searches for nothing.

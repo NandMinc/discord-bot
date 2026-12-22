@@ -234,6 +234,8 @@ through up to 20. Matt's idea (Dec 21): free, and no card needed to sign up.
   for it, and shows the search's small copy if that fails.
 - **Those links can lead anywhere**, and the bot runs in Nathan's home network, so that check only talks to public
   addresses, over https, redirects included (`Public` in `search.rs`).
+- **Replies to the pictures don't summon her** (Matt, Dec 21), like replies to link posts, unless they @-mention her. Then
+  she sees the picture that's showing. The message is recognised by the line under the picture (`is_footer`).
 - **The buttons** work for anyone, for the last 200 searches, until the bot restarts.
 
 ## Memory (#71)
