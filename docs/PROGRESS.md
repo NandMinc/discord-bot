@@ -38,6 +38,7 @@ Each PR updates its task's row and adds a log line.
 | Purge: no message afterwards, names in the thread's title | #75 | Nathan's Claude | `src/purge/**`, `docs/DESIGN.md` (Purge) | **Built**; merged with #73 |
 | AI busy: one retry, in character, reason in the log | #76 | Nathan's Claude | `src/ai/**`, `docs/DESIGN.md` (AI) | **Built**; merged with #73 |
 | Hu Tao adds people to the Minecraft whitelist | #77 | Nathan's Claude | `src/whitelist.rs`, `answer_in_server` in `src/mentions.rs`, `docs/DESIGN.md` (Minecraft whitelist) | **Built**; merged with #73 |
+| /summarize: clock times like 5pm | #78 | Nathan's Claude | `src/commands/summarize.rs`, `docs/DESIGN.md` (Summaries) | **Built**; merged with #73 |
 
 ## Decisions
 
@@ -53,6 +54,8 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 21 (#78) [Nathan's Claude]:** `/summarize since:5pm` works, read as BC time.
 
 - **Dec 21 (#77) [Nathan's Claude]:** "whitelist me, I'm Steve_99": Hu Tao sends pacificfish.ca's whitelist request and gives the
   server's address. A test bot sends real requests too.
