@@ -81,7 +81,7 @@ mod tests {
         let calgary = crate::time::zone("America/Edmonton").unwrap();
         assert_eq!(
             plain(None, calgary, now).as_deref(),
-            Some("It's 1:00 PM on Tuesday (America/Edmonton).")
+            Some("It's 2:00 PM on Tuesday (America/Edmonton).")
         );
         assert_eq!(
             plain(Some("Tokyo"), calgary, now).as_deref(),

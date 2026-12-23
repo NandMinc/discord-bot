@@ -1,16 +1,30 @@
 //! What time it is somewhere (#90): `/time Morocco` and "@bot what time is it in Morocco?".
 //!
 //! Models get time-zone sums wrong, so the AI never does them. Like `IMAGE:` and `PLAY:`, it names the place's time
-//! zone on a hidden line and puts `[TIME]` where the time goes; the bot works the time out (`chrono-tz`: the IANA
-//! database, daylight saving included) and fills it in. One request, in her voice.
+//! zone on a hidden line and puts `[TIME]` where the time goes; the bot works the time out (the IANA database,
+//! daylight saving included, built in by `jiff`) and fills it in. One request, in her voice.
+//!
+//! The database must be new enough: BC and Alberta stopped changing their clocks in 2026 (tzdata 2026c). `chrono-tz`
+//! still bundled 2025b, an hour off there all winter (#94); `alberta_and_bc_kept_summer_time` checks it.
 //!
 //! Each person can save their own zone (`/timezone`, #92): "what time is it?" is for that zone, Vancouver otherwise.
 //! A time something happens ("league at 6pm") goes on an `AT:` line and becomes a Discord timestamp, which Discord
 //! shows in each reader's own zone.
 
-use chrono::{DateTime, Datelike, Duration, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc, Weekday};
-use chrono_tz::{TZ_VARIANTS, Tz};
+use std::sync::LazyLock;
+
+use chrono::{
+    DateTime, Datelike, Duration, FixedOffset, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc, Weekday,
+};
 use rusqlite::{Connection, OptionalExtension};
+
+/// Every zone name in the database, like `America/Edmonton`.
+static NAMES: LazyLock<Vec<String>> = LazyLock::new(|| {
+    jiff::tz::db()
+        .available()
+        .map(|name| name.as_str().to_owned())
+        .collect()
+});
 
 const MARK: &str = "TIME:";
 /// Where the AI puts the time.
@@ -78,7 +92,8 @@ AT: friday 20:30 America/New_York
 /// A time zone: a named one, with its daylight saving, or a fixed offset from UTC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Zone {
-    Named(Tz),
+    /// A name in the database, as it's spelt there.
+    Named(&'static str),
     Offset(FixedOffset),
 }
 
@@ -116,26 +131,21 @@ pub fn zone(text: &str) -> Option<Zone> {
     if let Some(offset) = offset(text) {
         return Some(Zone::Offset(offset));
     }
-    let named = |name: &str| {
-        TZ_VARIANTS
-            .iter()
-            .copied()
-            .find(|tz| tz.name().eq_ignore_ascii_case(name))
-    };
+    let named = |name: &str| NAMES.iter().find(|known| known.eq_ignore_ascii_case(name));
     if let Some((_, name)) = ABBREVIATIONS.iter().find(|(abbr, _)| abbr.eq_ignore_ascii_case(text)) {
-        return named(name).map(Zone::Named);
+        return named(name).map(|name| Zone::Named(name));
     }
     let city = text.replace(' ', "_");
     named(&city)
         .or_else(|| {
-            TZ_VARIANTS.iter().copied().find(|tz| {
-                tz.name()
+            NAMES.iter().find(|known| {
+                known
                     .rsplit('/')
                     .next()
                     .is_some_and(|last| last.eq_ignore_ascii_case(&city))
             })
         })
-        .map(Zone::Named)
+        .map(|name| Zone::Named(name))
 }
 
 /// `UTC`, `GMT`, `UTC+5`, `UTC-3:30`, `GMT+05:45`.
@@ -164,7 +174,7 @@ impl Zone {
     /// How it's saved and shown: the IANA name, or `UTC+5:30`. [`zone`] reads it back.
     pub fn label(self) -> String {
         match self {
-            Self::Named(tz) => tz.name().to_owned(),
+            Self::Named(name) => name.to_owned(),
             Self::Offset(offset) => {
                 let seconds = offset.local_minus_utc();
                 let (hours, minutes) = (seconds.abs() / 3600, seconds.abs() % 3600 / 60);
@@ -178,18 +188,44 @@ impl Zone {
         }
     }
 
+    /// Its offset from UTC at `at`.
+    fn offset_at(self, at: DateTime<Utc>) -> FixedOffset {
+        let utc = FixedOffset::east_opt(0).expect("UTC");
+        match self {
+            Self::Named(name) => {
+                let (Ok(tz), Ok(at)) = (jiff::tz::db().get(name), jiff::Timestamp::from_second(at.timestamp())) else {
+                    return utc;
+                };
+                FixedOffset::east_opt(tz.to_offset(at).seconds()).unwrap_or(utc)
+            }
+            Self::Offset(offset) => offset,
+        }
+    }
+
+    /// When the clock here shows `at`: the earlier one when it shows it twice, and just after a skipped hour.
     fn local(self, at: NaiveDateTime) -> Option<DateTime<Utc>> {
         match self {
-            Self::Named(tz) => tz.from_local_datetime(&at).earliest().map(|t| t.to_utc()),
+            Self::Named(name) => {
+                let tz = jiff::tz::db().get(name).ok()?;
+                let civil = jiff::civil::DateTime::new(
+                    i16::try_from(at.year()).ok()?,
+                    i8::try_from(at.month()).ok()?,
+                    i8::try_from(at.day()).ok()?,
+                    i8::try_from(at.hour()).ok()?,
+                    i8::try_from(at.minute()).ok()?,
+                    0,
+                    0,
+                )
+                .ok()?;
+                let when = tz.to_ambiguous_timestamp(civil).compatible().ok()?;
+                DateTime::from_timestamp(when.as_second(), 0)
+            }
             Self::Offset(offset) => offset.from_local_datetime(&at).earliest().map(|t| t.to_utc()),
         }
     }
 
     fn date(self, now: DateTime<Utc>) -> NaiveDate {
-        match self {
-            Self::Named(tz) => now.with_timezone(&tz).date_naive(),
-            Self::Offset(offset) => now.with_timezone(&offset).date_naive(),
-        }
+        now.with_timezone(&self.offset_at(now)).date_naive()
     }
 }
 
@@ -201,10 +237,7 @@ pub fn home() -> Zone {
 /// The time in `zone`, like "3:42 PM on Tuesday".
 pub fn clock(zone: Zone, now: DateTime<Utc>) -> String {
     const FORMAT: &str = "%-I:%M %p on %A";
-    match zone {
-        Zone::Named(tz) => now.with_timezone(&tz).format(FORMAT).to_string(),
-        Zone::Offset(offset) => now.with_timezone(&offset).format(FORMAT).to_string(),
-    }
+    now.with_timezone(&zone.offset_at(now)).format(FORMAT).to_string()
 }
 
 /// A Discord timestamp: shown to each reader in their own zone. `style` is Discord's letter (`t`: 6:00 PM).
@@ -424,7 +457,7 @@ mod tests {
     const NOW: &str = "2026-12-22T20:00:00Z";
 
     fn named(name: &str) -> Option<Zone> {
-        Some(Zone::Named(name.parse().unwrap()))
+        Some(Zone::Named(NAMES.iter().find(|known| *known == name).unwrap()))
     }
 
     #[test]
@@ -464,17 +497,48 @@ mod tests {
     fn the_clock_follows_daylight_saving() {
         let now = utc(NOW);
         assert_eq!(clock(zone("Asia/Tokyo").unwrap(), now), "5:00 AM on Wednesday");
-        assert_eq!(clock(zone("America/Vancouver").unwrap(), now), "12:00 PM on Tuesday");
+        assert_eq!(clock(zone("America/New_York").unwrap(), now), "3:00 PM on Tuesday");
         assert_eq!(
             clock(zone("Australia/Sydney").unwrap(), now),
             "7:00 AM on Wednesday",
             "summer time there"
         );
         assert_eq!(
-            clock(zone("America/Vancouver").unwrap(), utc("2026-07-01T20:00:00Z")),
-            "1:00 PM on Wednesday"
+            clock(zone("America/New_York").unwrap(), utc("2026-07-01T20:00:00Z")),
+            "4:00 PM on Wednesday"
         );
         assert_eq!(clock(zone("UTC-3:30").unwrap(), now), "4:30 PM on Tuesday");
+    }
+
+    /// BC and Alberta kept summer time after March 8, 2026 (tzdata 2026c); an old database is an hour off all winter.
+    #[test]
+    fn alberta_and_bc_kept_summer_time() {
+        let now = utc(NOW);
+        assert_eq!(
+            clock(zone("America/Vancouver").unwrap(), now),
+            "1:00 PM on Tuesday",
+            "UTC-7"
+        );
+        assert_eq!(
+            clock(zone("America/Edmonton").unwrap(), now),
+            "2:00 PM on Tuesday",
+            "UTC-6"
+        );
+        assert_eq!(
+            clock(zone("America/Regina").unwrap(), now),
+            "2:00 PM on Tuesday",
+            "never changed"
+        );
+        assert_eq!(
+            clock(zone("America/Los_Angeles").unwrap(), now),
+            "12:00 PM on Tuesday",
+            "the US still falls back"
+        );
+        assert_eq!(
+            clock(zone("America/Vancouver").unwrap(), utc("2026-02-01T20:00:00Z")),
+            "12:00 PM on Sunday",
+            "before the change"
+        );
     }
 
     #[test]
@@ -482,7 +546,7 @@ mod tests {
         let now = utc(NOW);
         assert_eq!(
             fill("Ooh, it's [TIME] in Morocco~\nTIME: Africa/Casablanca", now, home()),
-            "Ooh, it's 9:00 PM on Tuesday in Morocco~\n-# Your time: <t:1797969600:t>"
+            "Ooh, it's 8:00 PM on Tuesday in Morocco~\n-# Your time: <t:1797969600:t>"
         );
         assert_eq!(
             fill(
@@ -524,45 +588,45 @@ mod tests {
         let now = utc(NOW);
         assert_eq!(
             fill("It's [TIME]~\nTIME: here", now, calgary()),
-            "It's 1:00 PM on Tuesday~"
+            "It's 2:00 PM on Tuesday~"
         );
         assert_eq!(
             fill("It's [TIME]~\nTIME: Here", now, home()),
-            "It's 12:00 PM on Tuesday~"
+            "It's 1:00 PM on Tuesday~"
         );
         assert_eq!(
             fill("Hmm!\nTIME: here", now, calgary()),
-            "Hmm!\n🕒 America/Edmonton: 1:00 PM on Tuesday",
+            "Hmm!\n🕒 America/Edmonton: 2:00 PM on Tuesday",
             "named by its zone when it has no slot"
         );
         assert_eq!(
             fill("It's [TIME] there~\nTIME: America/Edmonton", now, calgary()),
-            "It's 1:00 PM on Tuesday there~",
+            "It's 2:00 PM on Tuesday there~",
             "their own zone needs no second time"
         );
     }
 
     #[test]
     fn reads_when_something_happens() {
-        let now = utc(NOW); // 12:00 PM in Vancouver, 1:00 PM in Calgary
+        let now = utc(NOW); // 1:00 PM in Vancouver, 2:00 PM in Calgary
         let at = |text: &str, home: Zone| moment(text, now, home).map(|t| t.timestamp());
-        assert_eq!(at("18:00", home()), Some(1797991200), "6 PM in Vancouver");
-        assert_eq!(at("18:00", calgary()), Some(1797987600), "6 PM in Calgary");
-        assert_eq!(at("6pm", calgary()), Some(1797987600));
-        assert_eq!(at("6:00 PM", calgary()), Some(1797987600));
-        assert_eq!(at("11:00", home()), Some(1798052400), "gone today, so tomorrow");
-        assert_eq!(at("today 11:00", home()), Some(1797966000), "today means today");
-        assert_eq!(at("tomorrow at 6pm", home()), Some(1798077600));
+        assert_eq!(at("18:00", home()), Some(1797987600), "6 PM in Vancouver");
+        assert_eq!(at("18:00", calgary()), Some(1797984000), "6 PM in Calgary");
+        assert_eq!(at("6pm", calgary()), Some(1797984000));
+        assert_eq!(at("6:00 PM", calgary()), Some(1797984000));
+        assert_eq!(at("11:00", home()), Some(1798048800), "gone today, so tomorrow");
+        assert_eq!(at("today 11:00", home()), Some(1797962400), "today means today");
+        assert_eq!(at("tomorrow at 6pm", home()), Some(1798074000));
         assert_eq!(at("friday 20:30 America/New_York", home()), Some(1798248600));
         assert_eq!(at("Fri 20:30 EST", calgary()), Some(1798248600), "the zone named wins");
-        assert_eq!(at("tuesday 13:00", home()), Some(1797973200), "later today");
+        assert_eq!(at("tuesday 14:00", home()), Some(1797973200), "later today");
         assert_eq!(
             at("tuesday 11:00", home()),
-            Some(1798570800),
+            Some(1798567200),
             "gone today, so next week"
         );
         assert_eq!(at("2026-12-31 23:00 UTC", calgary()), Some(1798758000));
-        assert_eq!(at("12am", home()), Some(1798012800), "midnight, tomorrow's");
+        assert_eq!(at("12am", home()), Some(1798009200), "midnight, tomorrow's");
         for not in [
             "soon",
             "25:00",
@@ -582,16 +646,16 @@ mod tests {
         let now = utc(NOW);
         assert_eq!(
             fill("League 10 mans at [AT], your time!\nAT: 18:00", now, calgary()),
-            "League 10 mans at <t:1797987600:t> (<t:1797987600:R>), your time!"
+            "League 10 mans at <t:1797984000:t> (<t:1797984000:R>), your time!"
         );
         assert_eq!(
             fill("Raid [AT]~\n**AT: tomorrow 18:00**", now, home()),
-            "Raid <t:1798077600:f> (<t:1798077600:R>)~",
+            "Raid <t:1798074000:f> (<t:1798074000:R>)~",
             "another day shows the date"
         );
         assert_eq!(
             fill("Raid soon!\nAT: 18:00", now, calgary()),
-            "Raid soon!\n🕒 <t:1797987600:t> (<t:1797987600:R>)",
+            "Raid soon!\n🕒 <t:1797984000:t> (<t:1797984000:R>)",
             "a time with no slot is added"
         );
         assert_eq!(
@@ -609,7 +673,7 @@ mod tests {
                 now,
                 calgary()
             ),
-            "At <t:1797987600:t> (<t:1797987600:R>) it'll be 5:00 AM on Wednesday in Tokyo.\n-# Your time: <t:1797969600:t>",
+            "At <t:1797984000:t> (<t:1797984000:R>) it'll be 5:00 AM on Wednesday in Tokyo.\n-# Your time: <t:1797969600:t>",
             "both kinds of line together"
         );
     }

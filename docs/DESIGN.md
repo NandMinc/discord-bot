@@ -229,7 +229,7 @@ one of her answers shows her the pictures that answer was about, if that message
 `/time Morocco` and "@bot what time is it in Morocco?" share `src/time.rs`. Models get time-zone sums and daylight
 saving wrong, so the AI never works the time out: like `IMAGE:` and `PLAY:`, it writes its reply with `[TIME]` where
 the time goes and a hidden line `TIME: Africa/Casablanca` (an IANA zone, or `UTC+5`). The bot computes the time with
-`chrono-tz` (the IANA database, built in) and fills it in, like "9:00 PM on Tuesday". Several places get several
+the IANA database built into `jiff` and fills it in, like "9:00 PM on Tuesday". Several places get several
 lines, filled in order; a time with no `[TIME]` for it is added at the end, and an unreadable zone says so. No place
 means the asker's own zone (below). `/time` asks with only her personality and these instructions; without the AI (no key,
 out of usage) it still answers plainly when the place is a zone, a city in a zone's name or an abbreviation like PST.
@@ -250,6 +250,12 @@ time the clock shows it; a weekday already past today is next week's. A slot wit
 worked out instead of showing `[AT]`. Tried with the real Gemini on Dec 22: 10 of 11 `real_time_questions` and all 6
 `real_time_command` right (Calgary as America/Edmonton). Once she wrote the slot without its line, so the rule now says
 every `[AT]` needs one; once she misspelt the mark (`TUNE:`).
+
+**The database must be current (#94).** BC (UTC−7) and Alberta (UTC−6) stopped changing their clocks after March 8,
+2026, and Morocco moved to UTC+0 for good in September 2026: IANA tzdata 2026c. `chrono-tz` 0.10.4, its newest
+release, still bundled 2025b, so Vancouver and Calgary were an hour off all winter. Zones now come from `jiff`'s bundled
+database (`jiff-tzdb`; feature `tzdb-bundle-always`, so the host's own files don't matter); chrono does the rest. When
+a place changes its clocks again, update `jiff` (`cargo update -p jiff-tzdb`) and check `alberta_and_bc_kept_summer_time`.
 
 ## Images from the web (#81)
 
