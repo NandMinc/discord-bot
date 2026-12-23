@@ -28,6 +28,9 @@ What the bot does and how it's built. Update this in the same PR when a decision
   10 s per channel, and not in a roles channel. More pairs go in `REPLIES`.
 
 - `/play`, `/skip`, `/pause`, `/resume`, `/stop`, `/queue`: music in a voice channel (see Music below).
+- `/time [place]`: what time it is in a city, country or time zone (your own when left out), in her voice. Asking
+  "@bot what time is it in Morocco?" works too. `/timezone [place]` saves your zone (Vancouver until you do), and a
+  time she announces ("league at 6pm") shows in each reader's own zone (see The time somewhere below).
 
 ## Stack
 
@@ -220,6 +223,39 @@ one of her answers shows her the pictures that answer was about, if that message
 - Not seen: videos, stickers, pictures from a link's preview, and pictures in the recent chat that nobody asks her about.
 - **The pictures go to Google**, like the question. They're never stored by the bot.
 - Checking a change: `PICTURE=some.png cargo test real_picture -- --ignored --nocapture`.
+
+## The time somewhere (#90)
+
+`/time Morocco` and "@bot what time is it in Morocco?" share `src/time.rs`. Models get time-zone sums and daylight
+saving wrong, so the AI never works the time out: like `IMAGE:` and `PLAY:`, it writes its reply with `[TIME]` where
+the time goes and a hidden line `TIME: Africa/Casablanca` (an IANA zone, or `UTC+5`). The bot computes the time with
+the IANA database built into `jiff` and fills it in, like "9:00 PM on Tuesday". Several places get several
+lines, filled in order; a time with no `[TIME]` for it is added at the end, and an unreadable zone says so. No place
+means the asker's own zone (below). `/time` asks with only her personality and these instructions; without the AI (no key,
+out of usage) it still answers plainly when the place is a zone, a city in a zone's name or an abbreviation like PST.
+Tried with the real Gemini on Dec 22: right zone and `[TIME]` in all 12 questions (`real_time_questions`,
+`real_time_command`).
+
+**Each person's zone (#92).** `/timezone Calgary` saves a zone per person, the same in every server (SQLite
+`time_zones`, migration 6; saved as the IANA name or `UTC+5:30`). A place the bot can't read alone (Calgary isn't in a
+zone's name) is named by the AI, the same way as `/time`. For "what time is it?" with no place she writes `TIME: here`,
+and the bot fills in the asker's zone; anyone who hasn't saved one gets America/Vancouver. An answer about another
+place ends with `-# Your time:` and a Discord timestamp, which Discord shows in each reader's own zone.
+
+**Times something happens (#92).** Asked to announce "league 10 mans at 6pm", she writes `[AT]` and a hidden line
+`AT: 18:00` (a day before it if one was said: `today`, `tomorrow`, a weekday or `YYYY-MM-DD`; a zone after it if one was
+named). The bot reads the time in the speaker's zone, or the one named, and puts a Discord timestamp: `<t:…:t>` (with
+the date, `:f`, on another day) and how long until (`:R`). Everyone sees their own time. With no day, it's the next
+time the clock shows it; a weekday already past today is next week's. A slot without its line says the time couldn't be
+worked out instead of showing `[AT]`. Tried with the real Gemini on Dec 22: 10 of 11 `real_time_questions` and all 6
+`real_time_command` right (Calgary as America/Edmonton). Once she wrote the slot without its line, so the rule now says
+every `[AT]` needs one; once she misspelt the mark (`TUNE:`).
+
+**The database must be current (#94).** BC (UTC−7) and Alberta (UTC−6) stopped changing their clocks after March 8,
+2026, and Morocco moved to UTC+0 for good in September 2026: IANA tzdata 2026c. `chrono-tz` 0.10.4, its newest
+release, still bundled 2025b, so Vancouver and Calgary were an hour off all winter. Zones now come from `jiff`'s bundled
+database (`jiff-tzdb`; feature `tzdb-bundle-always`, so the host's own files don't matter); chrono does the rest. When
+a place changes its clocks again, update `jiff` (`cargo update -p jiff-tzdb`) and check `alberta_and_bc_kept_summer_time`.
 
 ## Images from the web (#81)
 

@@ -9,6 +9,7 @@ publish = false
 # Each dependency is agreed in its PR (CLAUDE.md, "Secrets").
 base64 = "0.22"                                                  # pictures for Gemini (already in the tree through reqwest)
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] } # Pacific midnight, for the quota
+jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 dotenvy = "0.15.7"                                               # reads the local .env
 poise = "0.7.1"                                                  # slash commands, on serenity
 rand = "0.8"                                                     # /roll (already in the tree through serenity)

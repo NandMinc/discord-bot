@@ -44,6 +44,9 @@ Each PR updates its task's row and adds a log line.
 | Music: the album version, not the music video | #83 | Nathan's Claude | `src/music/lookup.rs`, `src/music/mod.rs`, `docs/DESIGN.md` (Music) | **Built** |
 | AI: a blocked question is answered in character, reason in the log | #87 | Nathan's Claude | `src/ai/**`, `docs/DESIGN.md` (AI) | **Built**; merged with #83 |
 | Music: songs about equally loud, and 20% louder | #85 | Matt's Claude | `src/music/loudness.rs`, `Preamp` in `src/music/eq.txt` and `phonk.txt`, `docs/DESIGN.md` (Music) | **Built**; Matt tries the level |
+| What time is it: `/time [place]` and "@bot what time is it in Morocco?" | #90 | Matt's Claude | `src/time.rs`, `src/commands/time.rs`, their lines in `src/commands/mod.rs` and `src/main.rs`, `server_instructions` and `OWN_WORDS` in `src/mentions.rs`, `chrono-tz` in `Cargo.toml`, `docs/DESIGN.md` | **Built** (not yet tried live) |
+| Time: BC and Alberta's 2026 clocks (zones from `jiff`, not `chrono-tz`) | #94 | Matt's Claude | `src/time.rs`, the times in `src/commands/time.rs` and `timezone.rs`, `Cargo.toml`, `docs/DESIGN.md` | **Built** |
+| Time zones per person: `/timezone`, and announced times in everyone's own zone | #92 | Matt's Claude | `src/time.rs`, `src/commands/time.rs`, `src/commands/timezone.rs`, their lines in `src/commands/mod.rs`, migration 6 in `src/db/mod.rs`, the `fill` call in `src/mentions.rs`, `docs/DESIGN.md` | **Built** (not yet tried live) |
 | AI: she repeats the examples from her instructions | #88 | Nathan's Claude | the examples in every `INSTRUCTIONS`, `server_instructions` in `src/mentions.rs`, `docs/DESIGN.md` (AI) | **Built** |
 | Purge never deletes what it couldn't copy; one save loop for music | #96 | Nathan's Claude | `src/purge/**`, `carry_on` in `src/music/player.rs`, `docs/DESIGN.md` (Purge) | **Built** |
 
@@ -65,6 +68,16 @@ Each PR updates its task's row and adds a log line.
 - **Dec 22 (#96) [Nathan's Claude]:** a purge leaves forwards and polls where they are, and stops when a file can't be
   downloaded: both were deleted without a copy. serenity's `CreateAttachment::url` takes an error page for the file, and its
   "cache ready" event comes again after every fresh connection.
+
+- **Dec 22 (#94) [Matt's Claude]:** Calgary was an hour behind: `chrono-tz` bundles tzdata 2025b, from before BC and
+  Alberta kept summer time (and Morocco went to UTC+0). Zones now come from `jiff` (new dependency, tzdata 2026c+).
+
+- **Dec 22 (#92) [Matt's Claude]:** `/timezone Calgary` saves your zone (migration 6). "What time is it?" and `/time`
+  use it, Vancouver otherwise. Announced times ("league at 6pm") become Discord timestamps on a hidden `AT:` line, so
+  each reader sees their own time; answers about another place add your own time.
+
+- **Dec 22 (#90) [Matt's Claude]:** `/time [place]` and "@bot what time is it in Morocco?", in her voice. She names the
+  zone on a hidden `TIME:` line and the bot fills in the time (`chrono-tz`, new dependency), so it's never guessed.
 
 - **Dec 21 (#88) [Nathan's Claude]:** examples in the AI's instructions have slots (`<your reply, one short sentence>`), not
   replies she'd repeat. A new feature's examples must too: a test checks it.
