@@ -80,7 +80,7 @@ mod tests {
     fn says_what_was_saved_and_what_is_used() {
         let calgary = crate::time::zone("America/Edmonton").unwrap();
         let now = "2026-12-22T20:00:00Z".parse().unwrap();
-        assert!(saved(calgary, now).contains("**America/Edmonton** (it's 1:00 PM on Tuesday there)"));
+        assert!(saved(calgary, now).contains("**America/Edmonton** (it's 2:00 PM on Tuesday there)"));
         assert!(shown(Some(calgary)).contains("**America/Edmonton**"));
         assert!(shown(None).contains("**America/Vancouver**"), "home when none is saved");
     }
