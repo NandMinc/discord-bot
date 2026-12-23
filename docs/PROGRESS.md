@@ -45,6 +45,7 @@ Each PR updates its task's row and adds a log line.
 | AI: a blocked question is answered in character, reason in the log | #87 | Nathan's Claude | `src/ai/**`, `docs/DESIGN.md` (AI) | **Built**; merged with #83 |
 | Music: songs about equally loud, and 20% louder | #85 | Matt's Claude | `src/music/loudness.rs`, `Preamp` in `src/music/eq.txt` and `phonk.txt`, `docs/DESIGN.md` (Music) | **Built**; Matt tries the level |
 | AI: she repeats the examples from her instructions | #88 | Nathan's Claude | the examples in every `INSTRUCTIONS`, `server_instructions` in `src/mentions.rs`, `docs/DESIGN.md` (AI) | **Built** |
+| Purge never deletes what it couldn't copy; one save loop for music | #96 | Nathan's Claude | `src/purge/**`, `carry_on` in `src/music/player.rs`, `docs/DESIGN.md` (Purge) | **Built** |
 
 ## Decisions
 
@@ -60,6 +61,10 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 22 (#96) [Nathan's Claude]:** a purge leaves forwards and polls where they are, and stops when a file can't be
+  downloaded: both were deleted without a copy. serenity's `CreateAttachment::url` takes an error page for the file, and its
+  "cache ready" event comes again after every fresh connection.
 
 - **Dec 21 (#88) [Nathan's Claude]:** examples in the AI's instructions have slots (`<your reply, one short sentence>`), not
   replies she'd repeat. A new feature's examples must too: a test checks it.
