@@ -12,7 +12,8 @@ const expect = (value) => ({
 });
 
 const at = (minute) => `2026-11-23T05:${String(minute).padStart(2, '0')}:00Z`;
-const say = (minute, body) => ({ body, createdAt: at(minute) });
+// From the account the signature belongs to, unless a login is given
+const say = (minute, body, login = /^\[Matt/.test(body) ? 'EassunKim' : 'NathanMcCoy') => ({ body, createdAt: at(minute), author: { login } });
 const issue = (comments, extra = {}) => ({ number: 7, state: 'OPEN', labels: [{ name: 'agent-task' }], assignees: [], comments, ...extra });
 
 describe('currentHolder', () => {
@@ -42,6 +43,14 @@ describe('currentHolder', () => {
   it('backing off after a simultaneous claim counts as a release', () => {
     const comments = [say(1, "[Nathan's Claude] taking this"), say(1, "[Matt's Claude] taking this"), say(2, "[Matt's Claude] backing off: Nathan's Claude claimed this first.")];
     expect(currentHolder(comments)).toEqual({ holder: "Nathan's Claude", claims: [{ signer: "Nathan's Claude", at: at(1) }] });
+  });
+
+  it('a claim or release from any other account counts for nothing (the repo is public)', () => {
+    expect(currentHolder([say(1, "[Nathan's Claude] taking this", 'stranger')]).holder).toBeNull();
+    expect(currentHolder([say(1, "[Nathan's Claude] taking this", 'EassunKim')]).holder).toBeNull();
+    expect(currentHolder([{ ...say(1, "[Nathan's Claude] taking this"), author: null }]).holder).toBeNull();
+    const taken = say(1, "[Matt's Claude] taking this");
+    expect(currentHolder([taken, say(2, "[Matt's Claude] releasing this", 'stranger')]).holder).toBe("Matt's Claude");
   });
 
   it('only a comment that starts with the claim counts (quoting one doesn’t)', () => {
