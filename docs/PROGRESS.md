@@ -48,6 +48,7 @@ Each PR updates its task's row and adds a log line.
 | Time: BC and Alberta's 2026 clocks (zones from `jiff`, not `chrono-tz`) | #94 | Matt's Claude | `src/time.rs`, the times in `src/commands/time.rs` and `timezone.rs`, `Cargo.toml`, `docs/DESIGN.md` | **Built** |
 | Time zones per person: `/timezone`, and announced times in everyone's own zone | #92 | Matt's Claude | `src/time.rs`, `src/commands/time.rs`, `src/commands/timezone.rs`, their lines in `src/commands/mod.rs`, migration 6 in `src/db/mod.rs`, the `fill` call in `src/mentions.rs`, `docs/DESIGN.md` | **Built** (not yet tried live) |
 | AI: she repeats the examples from her instructions | #88 | Nathan's Claude | the examples in every `INSTRUCTIONS`, `server_instructions` in `src/mentions.rs`, `docs/DESIGN.md` (AI) | **Built** |
+| Purge never deletes what it couldn't copy; one save loop for music | #96 | Nathan's Claude | `src/purge/**`, `carry_on` in `src/music/player.rs`, `docs/DESIGN.md` (Purge) | **Built** |
 
 ## Decisions
 
@@ -63,6 +64,10 @@ Each PR updates its task's row and adds a log line.
   (Matt).
 
 ## Log (newest first)
+
+- **Dec 22 (#96) [Nathan's Claude]:** a purge leaves forwards and polls where they are, and stops when a file can't be
+  downloaded: both were deleted without a copy. serenity's `CreateAttachment::url` takes an error page for the file, and its
+  "cache ready" event comes again after every fresh connection.
 
 - **Dec 22 (#94) [Matt's Claude]:** Calgary was an hour behind: `chrono-tz` bundles tzdata 2025b, from before BC and
   Alberta kept summer time (and Morocco went to UTC+0). Zones now come from `jiff` (new dependency, tzdata 2026c+).

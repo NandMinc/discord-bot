@@ -370,7 +370,8 @@ message and everything after it move into a new public thread.
 - **Copy, then delete:** a webhook (made for the purge, deleted after) re-posts each message in the thread under the
   author's server name and picture, without pinging anyone. Attachments are uploaded again (up to 10 MiB each; a
   bigger one is named instead), bots' embeds are kept, people's link previews come back from the links. Times,
-  reactions and reply links are lost. **Copying stops at the first failure and then nothing is deleted.** Once all
+  reactions and reply links are lost. **Copying stops at the first failure and then nothing is deleted** (a file that
+  can't be downloaded counts). Forwarded messages and polls can't be copied, so they stay where they are (#96). Once all
   are copied, messages under 14 days old are bulk-deleted, older ones one by one, and the `@bot purge` goes too.
   The channel gets no message about it: Discord's own "started a thread" line is enough (#75).
 - **The thread's title** comes from the AI, which reads the moved messages (so their text goes to Google; one Gemini

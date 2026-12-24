@@ -50,6 +50,8 @@ pub struct Msg {
     pub embeds: Vec<serenity::Embed>,
     /// Sticker names: a webhook can't send stickers, so the copy names them.
     pub stickers: Vec<String>,
+    /// A forwarded message or a poll: a webhook can't post those, so it isn't copied and stays where it is.
+    pub stays: bool,
 }
 
 /// An attachment to upload again.
@@ -72,6 +74,8 @@ impl Msg {
             "[embed]".to_owned()
         } else if !self.stickers.is_empty() {
             "[sticker]".to_owned()
+        } else if self.stays {
+            "[forward or poll: stays here]".to_owned()
         } else {
             "[empty]".to_owned()
         };
@@ -375,21 +379,17 @@ pub enum Outcome {
     Moved {
         thread: u64,
         count: usize,
+        /// Messages that can't be copied, still where they were ([`Msg::stays`]).
+        stayed: usize,
     },
+    /// Every message was one that can't be copied, so there's no thread either.
+    AllStay,
     /// No thread, so nothing copied or deleted.
     NoThread(String),
     /// Copying stopped: nothing was deleted, the thread holds a partial copy.
-    CopyFailed {
-        thread: u64,
-        copied: usize,
-        why: String,
-    },
+    CopyFailed { thread: u64, copied: usize, why: String },
     /// All copied, but some originals are still there.
-    DeleteFailed {
-        thread: u64,
-        count: usize,
-        why: String,
-    },
+    DeleteFailed { thread: u64, count: usize, why: String },
 }
 
 /// Runs a purge: the thread, every copy, and only then the deletes (`messages` and the `extra` ids, such as the
@@ -401,8 +401,10 @@ pub async fn run<A: Api>(
     extra: &[(u64, DateTime<Utc>)],
     now: DateTime<Utc>,
 ) -> Outcome {
-    let Some(first) = messages.first() else {
-        return Outcome::NoThread("nothing to move".into());
+    let all = messages.len();
+    let messages: Vec<&Msg> = messages.iter().filter(|m| !m.stays).collect();
+    let Some(&first) = messages.first() else {
+        return Outcome::AllStay;
     };
     let thread = match api.create_thread(&title.unwrap_or_else(|| thread_name(first))).await {
         Ok(thread) => thread,
@@ -431,6 +433,7 @@ pub async fn run<A: Api>(
         None => Outcome::Moved {
             thread,
             count: messages.len(),
+            stayed: all - messages.len(),
         },
         Some(why) => Outcome::DeleteFailed {
             thread,
@@ -443,14 +446,21 @@ pub async fn run<A: Api>(
 /// What the caller sees when it's done.
 pub fn outcome_text(outcome: &Outcome) -> String {
     match outcome {
-        Outcome::Moved { thread, count } => format!("Moved {} to <#{thread}>.", messages(*count)),
+        Outcome::Moved { thread, count, stayed } => {
+            let stayed = match stayed {
+                0 => String::new(),
+                n => format!(" {} stayed here: I can't copy forwards or polls.", messages(*n)),
+            };
+            format!("Moved {} to <#{thread}>.{stayed}", messages(*count))
+        }
+        Outcome::AllStay => "I can't copy forwarded messages or polls, so nothing moved.".into(),
         Outcome::NoThread(_) => {
             "I couldn't make the thread, so nothing moved. I need Create Public Threads here (and purge doesn't work \
              inside a thread)."
                 .into()
         }
         Outcome::CopyFailed { thread, copied, .. } => format!(
-            "Copying stopped after {} (I need Manage Webhooks here), so I deleted nothing. The partial copy is in \
+            "Copying stopped after {} (I need Manage Webhooks here, and Discord has to give me the files), so I deleted nothing. The partial copy is in \
              <#{thread}>.",
             messages(*copied)
         ),
@@ -502,6 +512,7 @@ mod tests {
             attachments: vec![],
             embeds: vec![],
             stickers: vec![],
+            stays: false,
         }
     }
 
@@ -811,7 +822,14 @@ mod tests {
             utc(NOW),
         )
         .await;
-        assert_eq!(outcome, Outcome::Moved { thread: 99, count: 3 });
+        assert_eq!(
+            outcome,
+            Outcome::Moved {
+                thread: 99,
+                count: 3,
+                stayed: 0
+            }
+        );
         assert_eq!(
             fake.calls(),
             [
@@ -823,6 +841,33 @@ mod tests {
                 "delete 1"
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn what_cant_be_copied_stays() {
+        let fake = Fake::default();
+        let mut poll = msg(2, 1);
+        poll.text.clear();
+        poll.stays = true;
+        let outcome = run(&fake, None, &[msg(1, 2), poll.clone(), msg(3, 0)], &[], utc(NOW)).await;
+        assert_eq!(
+            outcome,
+            Outcome::Moved {
+                thread: 99,
+                count: 2,
+                stayed: 1
+            }
+        );
+        assert!(outcome_text(&outcome).contains("1 message stayed here"));
+        assert!(fake.calls().contains(&"bulk [1, 3]".to_owned()), "{:?}", fake.calls());
+        assert!(!fake.calls().contains(&"copy 2 to 99".to_owned()));
+
+        let fake = Fake::default();
+        assert_eq!(
+            run(&fake, None, &[poll], &[(9, utc(NOW))], utc(NOW)).await,
+            Outcome::AllStay
+        );
+        assert_eq!(fake.calls(), [""; 0], "no thread, and nothing deleted");
     }
 
     #[tokio::test]
