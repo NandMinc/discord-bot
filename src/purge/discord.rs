@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use poise::serenity_prelude as serenity;
@@ -21,6 +22,26 @@ use crate::{Data, Error};
 static SESSIONS: LazyLock<Mutex<Sessions>> = LazyLock::new(Default::default);
 /// Bots may upload 10 MiB per file without server boosts; bigger attachments are named instead of copied.
 const UPLOAD_MAX: u32 = 10 * 1024 * 1024;
+
+/// Downloads attachments to upload them again.
+static FILES: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .expect("an HTTP client")
+});
+
+/// An attachment, ready to upload again, or `None` if it's too big for that. `Err` stops the purge: a file that couldn't
+/// be downloaded now mustn't be deleted. (serenity's own `CreateAttachment::url` takes an error page for the file.)
+async fn download(file: &File) -> Result<Option<CreateAttachment>, String> {
+    if file.size > UPLOAD_MAX {
+        return Ok(None);
+    }
+    let failed = |e: reqwest::Error| format!("couldn't download an attachment: {}", e.without_url());
+    let response = FILES.get(&file.url).send().await.and_then(|r| r.error_for_status());
+    let data = response.map_err(failed)?.bytes().await.map_err(failed)?;
+    Ok(Some(CreateAttachment::bytes(data.to_vec(), file.name.clone())))
+}
 
 fn sessions() -> MutexGuard<'static, Sessions> {
     SESSIONS.lock().expect("purge sessions")
@@ -63,6 +84,7 @@ fn to_msg(message: &serenity::Message, names: &HashMap<u64, (String, String)>) -
             vec![]
         },
         stickers: message.sticker_items.iter().map(|s| s.name.clone()).collect(),
+        stays: message.poll.is_some() || !message.message_snapshots.is_empty(),
     }
 }
 
@@ -352,7 +374,12 @@ impl Api for Discord<'_> {
         let header = format!("Moved here from <#{}> by {}.", self.channel, self.caller);
         thread
             .id
-            .send_message(&self.ctx.http, CreateMessage::new().content(header))
+            .send_message(
+                &self.ctx.http,
+                CreateMessage::new()
+                    .content(header)
+                    .allowed_mentions(CreateAllowedMentions::new()),
+            )
             .await
             .ok();
         Ok(thread.id.get())
@@ -365,12 +392,7 @@ impl Api for Discord<'_> {
         }
         let mut files = Vec::new();
         for file in &message.attachments {
-            let upload = if file.size <= UPLOAD_MAX {
-                CreateAttachment::url(&self.ctx.http, &file.url).await.ok()
-            } else {
-                None
-            };
-            match upload {
+            match download(file).await? {
                 Some(upload) => files.push(upload),
                 None => text.push_str(&format!("\n[{} was too big to copy]", file.name)),
             }
@@ -413,5 +435,70 @@ impl Api for Discord<'_> {
             .delete_message(&self.ctx.http, MessageId::new(id))
             .await
             .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    /// A web server that gives one answer, and a file on it.
+    async fn file(answer: &'static str) -> File {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/cat.png", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 1024]).await;
+            let _ = stream.write_all(answer.as_bytes()).await;
+        });
+        File {
+            name: "cat.png".into(),
+            url,
+            size: 3,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_that_cant_be_downloaded_stops_the_purge() {
+        let good = file("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\ncat").await;
+        let copy = download(&good).await.unwrap().unwrap();
+        assert_eq!((copy.filename.as_str(), copy.data.as_slice()), ("cat.png", &b"cat"[..]));
+
+        let gone = file("HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngone").await;
+        assert!(download(&gone).await.is_err(), "an error page isn't the file");
+        let cut = file("HTTP/1.1 200 OK\r\nContent-Length: 300\r\nConnection: close\r\n\r\nca").await;
+        assert!(download(&cut).await.is_err(), "nor is half of it");
+
+        let big = File {
+            size: UPLOAD_MAX + 1,
+            ..gone
+        };
+        assert!(download(&big).await.unwrap().is_none(), "named instead");
+    }
+
+    #[test]
+    fn forwards_and_polls_stay() {
+        let message = |extra: serde_json::Value| {
+            let mut json = serde_json::json!({
+                "id": "1", "channel_id": "2", "content": "", "timestamp": "2026-12-16T20:00:00Z",
+                "edited_timestamp": null, "tts": false, "mention_everyone": false, "mentions": [], "mention_roles": [],
+                "attachments": [], "embeds": [], "pinned": false, "type": 0,
+                "author": {"id": "3", "username": "matt", "discriminator": "0", "avatar": null},
+            });
+            json.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            to_msg(&serde_json::from_value(json).unwrap(), &HashMap::new())
+        };
+        assert!(!message(serde_json::json!({})).stays);
+        let poll = serde_json::json!({"poll": {
+            "question": {"text": "Pizza?"}, "answers": [], "expiry": null, "allow_multiselect": false, "layout_type": 1,
+        }});
+        assert!(message(poll).stays);
+        let forward = serde_json::json!({"message_snapshots": [{"message": {
+            "type": 0, "content": "hi", "embeds": [], "attachments": [], "timestamp": "2026-12-16T20:00:00Z",
+            "edited_timestamp": null, "flags": 0, "mentions": [], "mention_roles": [],
+        }}]});
+        assert!(message(forward).stays);
     }
 }

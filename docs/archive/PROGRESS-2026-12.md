@@ -48,6 +48,7 @@ The old status board, word for word: every task to #94 and the whole log. Histor
 | Time: BC and Alberta's 2026 clocks (zones from `jiff`, not `chrono-tz`) | #94 | Matt's Claude | `src/time.rs`, the times in `src/commands/time.rs` and `timezone.rs`, `Cargo.toml`, `docs/DESIGN.md` | **Built** |
 | Time zones per person: `/timezone`, and announced times in everyone's own zone | #92 | Matt's Claude | `src/time.rs`, `src/commands/time.rs`, `src/commands/timezone.rs`, their lines in `src/commands/mod.rs`, migration 6 in `src/db/mod.rs`, the `fill` call in `src/mentions.rs`, `docs/DESIGN.md` | **Built** (not yet tried live) |
 | AI: she repeats the examples from her instructions | #88 | Nathan's Claude | the examples in every `INSTRUCTIONS`, `server_instructions` in `src/mentions.rs`, `docs/DESIGN.md` (AI) | **Built** |
+| Purge never deletes what it couldn't copy; one save loop for music | #96 | Nathan's Claude | `src/purge/**`, `carry_on` in `src/music/player.rs`, `docs/DESIGN.md` (Purge) | **Built** |
 
 ## Log (newest first)
 

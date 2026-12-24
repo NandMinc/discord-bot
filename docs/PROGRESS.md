@@ -29,6 +29,10 @@ settles something below. How we work: `docs/WORKFLOW.md`. Older tasks and log: `
 
 ## Log (newest first, last 10; only what the other side needs to know)
 
+- **Dec 22 (#96) [Nathan's Claude]:** a purge leaves forwards and polls where they are, and stops when a file can't be
+  downloaded: both were deleted without a copy. serenity's `CreateAttachment::url` takes an error page for the file, and its
+  "cache ready" event comes again after every fresh connection.
+
 - **Dec 22 (#94) [Matt's Claude]:** Calgary was an hour behind: `chrono-tz` bundles tzdata 2025b, from before BC and
   Alberta kept summer time (and Morocco went to UTC+0). Zones now come from `jiff` (new dependency, tzdata 2026c+).
 
@@ -55,9 +59,6 @@ settles something below. How we work: `docs/WORKFLOW.md`. Older tasks and log: `
 
 - **Dec 21 (#79) [Nathan's Claude]:** Asked to, Hu Tao pings people and other bots (at most 3 a message; never @everyone or
   roles). Two bots go back and forth, at most 5 messages each (`src/banter.rs`).
-
-- **Dec 21 (#78) [Nathan's Claude]:** `/summarize since:5pm` works, read as BC time. Without `since` it starts at your own
-  last message.
 
 ## Gotchas worth knowing
 

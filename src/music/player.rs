@@ -4,6 +4,7 @@
 //! song's `Ticket` says whether its turn is still on after the wait.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -102,6 +103,8 @@ pub struct Music {
     db: Db,
     /// Held while a player message is sent or edited, so an older state never lands on top of a newer one.
     drawing: tokio::sync::Mutex<()>,
+    /// Whether `carry_on` has run.
+    carried_on: AtomicBool,
 }
 
 impl Music {
@@ -116,7 +119,14 @@ impl Music {
             servers: Mutex::default(),
             db,
             drawing: tokio::sync::Mutex::default(),
+            carried_on: AtomicBool::new(false),
         }
+    }
+
+    /// Whether this is the first time the cache is ready. It's ready again after every fresh connection to Discord, but the
+    /// music never stopped then, and one loop saving it is enough.
+    fn first_ready(&self) -> bool {
+        !self.carried_on.swap(true, Ordering::Relaxed)
     }
 
     fn servers(&self) -> MutexGuard<'_, HashMap<GuildId, Server>> {
@@ -1194,7 +1204,10 @@ pub async fn on_event(framework: poise::FrameworkContext<'_, Data, Error>, event
         return;
     }
     if let serenity::FullEvent::CacheReady { .. } = event {
-        return carry_on(ctx, music); // only now does it know who is in which call
+        if music.first_ready() {
+            carry_on(ctx, music); // only now does it know who is in which call
+        }
+        return;
     }
     let serenity::FullEvent::VoiceStateUpdate { new, .. } = event else {
         return;
@@ -1236,6 +1249,13 @@ pub async fn on_event(framework: poise::FrameworkContext<'_, Data, Error>, event
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_reconnect_doesnt_carry_on_again() {
+        let music = Music::new(vec![], Db::in_memory());
+        assert!(music.first_ready());
+        assert!(!music.first_ready());
+    }
 
     #[test]
     fn bots_and_other_channels_dont_count_as_listeners() {
