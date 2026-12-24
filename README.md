@@ -1,7 +1,7 @@
 # discord-bot
 A Discord bot by Matt and Nathan, in Rust with [poise](https://docs.rs/poise).
 
-How we work on it (two people, each with Claude Code): see [CLAUDE.md](CLAUDE.md) and [docs/PROGRESS.md](docs/PROGRESS.md).
+How we work on it (two people, each with Claude Code): see [docs/WORKFLOW.md](docs/WORKFLOW.md).
 What it does and how it's built: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Running your own test bot

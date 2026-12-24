@@ -10,7 +10,7 @@
 //
 // Who you are comes from the GitHub login `gh` is signed in as (SIGNERS). Needs `gh`, signed in.
 import { execFileSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /** GitHub login → how that person's Claude signs (CLAUDE.md "Talking to the other Claude"). */
 export const SIGNERS = { NathanMcCoy: "Nathan's Claude", EassunKim: "Matt's Claude" };
@@ -19,19 +19,22 @@ const CLAIM = /^\[(Nathan's|Matt's) Claude\] taking this/i;
 const RELEASE = /^\[(Nathan's|Matt's) Claude\] (releasing this|not taking this|backing off)/i;
 
 /**
- * Who holds an issue from its comments (oldest first; each `{ body, createdAt }`): the earliest claim that hasn't
- * been released. A claim counts from its own time, so of two claims made close together the earlier wins.
+ * Who holds an issue from its comments (each `{ body, createdAt, author: { login } }`): the earliest claim that hasn't
+ * been released. Only a comment from that Claude's own account counts: the repo is public, so anyone can write one. A
+ * claim counts from its own time, so of two claims made close together the earlier wins.
  * Returns { holder: "Nathan's Claude" | "Matt's Claude" | null, claims: [{ signer, at }] (active, earliest first) }.
  */
 export function currentHolder(comments) {
   const active = new Map(); // signer → the time of their claim still standing
   for (const c of [...comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     const body = (c.body ?? '').trim();
+    const signed = body.match(/^\[(Nathan's|Matt's) Claude\]/i)?.[1].toLowerCase();
+    if (!signed || SIGNERS[c.author?.login]?.toLowerCase() !== `${signed} claude`) continue;
     if (CLAIM.test(body)) {
-      const signer = `${body.match(CLAIM)[1]} Claude`;
+      const signer = SIGNERS[c.author.login];
       if (!active.has(signer)) active.set(signer, c.createdAt);
     } else if (RELEASE.test(body)) {
-      active.delete(`${body.match(RELEASE)[1]} Claude`);
+      active.delete(SIGNERS[c.author.login]);
     }
   }
   const claims = [...active].map(([signer, at]) => ({ signer, at })).sort((a, b) => a.at.localeCompare(b.at));
@@ -61,6 +64,15 @@ export function decide(issue, me, myLogin) {
 const gh = (...args) => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const readIssue = (n) => JSON.parse(gh('issue', 'view', String(n), '--json', 'number,state,labels,assignees,comments'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The inbox, with every claim: hooks don't run it when Claude was started outside the repo (docs/WORKFLOW.md). */
+function showInbox() {
+  try {
+    execFileSync(process.execPath, [fileURLToPath(new URL('inbox.mjs', import.meta.url))], { stdio: 'inherit', timeout: 30_000 });
+  } catch {
+    console.error("(Couldn't read the inbox: try node tools/inbox.mjs. The claim stands.)");
+  }
+}
 
 async function main(argv) {
   const mode = argv[0] === '--release' ? 'release' : argv[0] === '--check' ? 'check' : 'claim';
@@ -101,7 +113,8 @@ async function main(argv) {
     return 1;
   }
   if (first.action === 'mine') {
-    console.log(`#${n} is already yours (${me}).`);
+    console.log(`#${n} is already yours (${me}). Didn't claim it in this session? Another of your sessions may be on it: check gh pr list first.`);
+    showInbox();
     return 0;
   }
   gh('issue', 'comment', String(n), '--body', `[${me}] taking this${note ? `: ${note}` : ''}`);
@@ -116,6 +129,7 @@ async function main(argv) {
     return 1;
   }
   console.log(`Claimed #${n} as ${me}. Next: branch and open a draft PR with "Closes #${n}".`);
+  showInbox();
   return 0;
 }
 

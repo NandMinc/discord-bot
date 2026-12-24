@@ -1,0 +1,13 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PROJECT_DIR}/tools/inbox.mjs", "--hook"], "timeout": 20 }] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PROJECT_DIR}/tools/inbox.mjs", "--hook"], "timeout": 20 }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "Bash|PowerShell|Edit|Write", "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PROJECT_DIR}/tools/inbox.mjs", "--hook"], "timeout": 20 }] }
+    ]
+  }
+}
