@@ -20,7 +20,7 @@ use crate::{Data, Error};
 
 /// The purges waiting on their panels. A static: button presses arrive as plain events.
 static SESSIONS: LazyLock<Mutex<Sessions>> = LazyLock::new(Default::default);
-/// Bots may upload 10 MiB per file without server boosts; bigger attachments are named instead of copied.
+/// Bots may upload 10 MiB per file without server boosts; a message with a bigger one stays where it is.
 const UPLOAD_MAX: u32 = 10 * 1024 * 1024;
 
 /// Downloads attachments to upload them again.
@@ -31,16 +31,13 @@ static FILES: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .expect("an HTTP client")
 });
 
-/// An attachment, ready to upload again, or `None` if it's too big for that. `Err` stops the purge: a file that couldn't
-/// be downloaded now mustn't be deleted. (serenity's own `CreateAttachment::url` takes an error page for the file.)
-async fn download(file: &File) -> Result<Option<CreateAttachment>, String> {
-    if file.size > UPLOAD_MAX {
-        return Ok(None);
-    }
+/// An attachment, ready to upload again. `Err` stops the purge: a file that couldn't be downloaded mustn't be deleted.
+/// (serenity's own `CreateAttachment::url` takes an error page for the file.)
+async fn download(file: &File) -> Result<CreateAttachment, String> {
     let failed = |e: reqwest::Error| format!("couldn't download an attachment: {}", e.without_url());
     let response = FILES.get(&file.url).send().await.and_then(|r| r.error_for_status());
     let data = response.map_err(failed)?.bytes().await.map_err(failed)?;
-    Ok(Some(CreateAttachment::bytes(data.to_vec(), file.name.clone())))
+    Ok(CreateAttachment::bytes(data.to_vec(), file.name.clone()))
 }
 
 fn sessions() -> MutexGuard<'static, Sessions> {
@@ -84,7 +81,9 @@ fn to_msg(message: &serenity::Message, names: &HashMap<u64, (String, String)>) -
             vec![]
         },
         stickers: message.sticker_items.iter().map(|s| s.name.clone()).collect(),
-        stays: message.poll.is_some() || !message.message_snapshots.is_empty(),
+        stays: message.poll.is_some()
+            || !message.message_snapshots.is_empty()
+            || message.attachments.iter().any(|a| a.size > UPLOAD_MAX),
     }
 }
 
@@ -392,10 +391,7 @@ impl Api for Discord<'_> {
         }
         let mut files = Vec::new();
         for file in &message.attachments {
-            match download(file).await? {
-                Some(upload) => files.push(upload),
-                None => text.push_str(&format!("\n[{} was too big to copy]", file.name)),
-            }
+            files.push(download(file).await?);
         }
         let embeds: Vec<CreateEmbed> = message.embeds.iter().take(10).cloned().map(CreateEmbed::from).collect();
         if text.trim().is_empty() && files.is_empty() && embeds.is_empty() {
@@ -463,23 +459,17 @@ mod tests {
     #[tokio::test]
     async fn a_file_that_cant_be_downloaded_stops_the_purge() {
         let good = file("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\ncat").await;
-        let copy = download(&good).await.unwrap().unwrap();
+        let copy = download(&good).await.unwrap();
         assert_eq!((copy.filename.as_str(), copy.data.as_slice()), ("cat.png", &b"cat"[..]));
 
         let gone = file("HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngone").await;
         assert!(download(&gone).await.is_err(), "an error page isn't the file");
         let cut = file("HTTP/1.1 200 OK\r\nContent-Length: 300\r\nConnection: close\r\n\r\nca").await;
         assert!(download(&cut).await.is_err(), "nor is half of it");
-
-        let big = File {
-            size: UPLOAD_MAX + 1,
-            ..gone
-        };
-        assert!(download(&big).await.unwrap().is_none(), "named instead");
     }
 
     #[test]
-    fn forwards_and_polls_stay() {
+    fn what_a_webhook_cant_post_stays() {
         let message = |extra: serde_json::Value| {
             let mut json = serde_json::json!({
                 "id": "1", "channel_id": "2", "content": "", "timestamp": "2026-12-16T20:00:00Z",
@@ -500,5 +490,12 @@ mod tests {
             "edited_timestamp": null, "flags": 0, "mentions": [], "mention_roles": [],
         }}]});
         assert!(message(forward).stays);
+        let attachment = |size: u32| {
+            message(serde_json::json!({"attachments": [{
+                "id": "4", "filename": "clip.mp4", "size": size, "url": "https://x.example/a", "proxy_url": "https://x.example/a",
+            }]}))
+        };
+        assert!(!attachment(UPLOAD_MAX).stays);
+        assert!(attachment(UPLOAD_MAX + 1).stays, "it can't be uploaded again");
     }
 }
