@@ -13,6 +13,8 @@ pub mod discord;
 pub const MAX_LINKS: usize = 4;
 /// Instagram's fixer: a player card with the video and the author. (kkinstagram.com links to the bare video.)
 pub const INSTAGRAM: &str = "uuinstagram.com";
+/// Used when [`INSTAGRAM`] can't get a post: just the video or picture, without the author.
+pub const INSTAGRAM_BACKUP: &str = "kkinstagram.com";
 /// TikTok's fixer: FxTikTok. Its `vm.` and `vt.` subdomains take the short links from the app.
 pub const TIKTOK: &str = "tnktok.com";
 /// Reddit's fixer: vxReddit.
@@ -50,7 +52,7 @@ pub fn reply_text(links: &[String]) -> String {
 pub fn site(link: &str) -> Option<&'static str> {
     let rest = link.strip_prefix("https://")?;
     let host = rest.split('/').next()?;
-    if host == INSTAGRAM {
+    if host == INSTAGRAM || host == INSTAGRAM_BACKUP {
         Some("Instagram")
     } else if host == TIKTOK || host == format!("vm.{TIKTOK}") || host == format!("vt.{TIKTOK}") {
         Some("TikTok")
@@ -60,6 +62,24 @@ pub fn site(link: &str) -> Option<&'static str> {
         Some("Bluesky")
     } else {
         None
+    }
+}
+
+/// Whether an Instagram fixer's answer has the post. When it couldn't get one, uuinstagram redirects to Instagram itself,
+/// and Discord would show "Login • Instagram" (#101). kkinstagram redirects to the video or picture when it has it.
+pub fn has_post(status: u16, redirect: Option<&str>, html: &str) -> bool {
+    match status {
+        200..=299 => meta_tags(html)
+            .iter()
+            .any(|(key, value)| matches!(key.as_str(), "og:video" | "og:image") && !value.trim().is_empty()),
+        300..=399 => redirect
+            .and_then(|to| reqwest::Url::parse(to).ok())
+            .and_then(|to| {
+                to.host_str()
+                    .map(|h| h != "instagram.com" && !h.ends_with(".instagram.com"))
+            })
+            .unwrap_or(false),
+        _ => false,
     }
 }
 
@@ -398,8 +418,34 @@ mod tests {
         assert_eq!(find_links(&text.join(" ")).len(), MAX_LINKS);
     }
 
+    // The answers the fixers gave on Dec 24, 2026.
+    #[test]
+    fn knows_when_an_instagram_fixer_has_the_post() {
+        let video = r#"<meta property="og:video" content="/videos/DhUCDfPO1x8/1"/>"#;
+        let picture = r#"<meta property="og:image" content="/images/BsOGulcndj-/1"/>"#;
+        assert!(has_post(200, None, video));
+        assert!(has_post(200, None, picture));
+        assert!(has_post(
+            302,
+            Some("https://instagram.fgpb3-1.fna.fbcdn.net/o1/v/a.mp4?x=1"),
+            ""
+        ));
+        assert!(has_post(302, Some("https://scontent.cdninstagram.com/o1/v/a.mp4"), ""));
+
+        assert!(
+            !has_post(302, Some("https://instagram.com/reel/DhUCDfPO1x8/"), ""),
+            "gave up"
+        );
+        assert!(!has_post(302, Some("https://www.instagram.com/accounts/login/"), ""));
+        assert!(!has_post(302, Some("/login"), ""));
+        assert!(!has_post(302, None, ""));
+        assert!(!has_post(200, None, "<title>Login • Instagram</title>"));
+        assert!(!has_post(504, None, video));
+    }
+
     #[test]
     fn knows_which_site_a_fixed_link_is_for() {
+        assert_eq!(site("https://kkinstagram.com/reel/A1/"), Some("Instagram"));
         assert_eq!(site("https://uuinstagram.com/reel/A1/"), Some("Instagram"));
         assert_eq!(site("https://tnktok.com/@a/video/1"), Some("TikTok"));
         assert_eq!(site("https://vm.tnktok.com/ZM1/"), Some("TikTok"));
