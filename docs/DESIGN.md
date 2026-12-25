@@ -121,6 +121,10 @@ on Dec 16. Fixers come and go (Instagram's most of all), so when one stops worki
 | Reddit | `/r/SUB/comments/ID…`, `/r/SUB/s/CODE` share links, the same under `/u/` | vxreddit.com |
 | Bluesky | `/profile/NAME/post/ID` | fxbsky.app |
 
+**Instagram is checked first (#101).** When uuinstagram can't get a post, it redirects to Instagram, and Discord shows
+"Login • Instagram". So the bot looks at the page before replying: uuinstagram, once more 2 s later, then
+kkinstagram. If none has the post, there's no reply and Discord's own preview stays. The other sites aren't checked.
+
 X keeps its own handler (`src/x/`, with Translate), so a message with an X link and another site's link gets two
 replies.
 
