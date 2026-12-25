@@ -50,7 +50,8 @@ pub struct Msg {
     pub embeds: Vec<serenity::Embed>,
     /// Sticker names: a webhook can't send stickers, so the copy names them.
     pub stickers: Vec<String>,
-    /// A forwarded message or a poll: a webhook can't post those, so it isn't copied and stays where it is.
+    /// A forwarded message, a poll or a file over 10 MiB: a webhook can't post those, so it isn't copied and stays where
+    /// it is.
     pub stays: bool,
 }
 
@@ -68,14 +69,14 @@ impl Msg {
         let text = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
         let what = if !text.is_empty() {
             shorten(&text, 80)
+        } else if self.stays {
+            "[forward, poll or big file: stays here]".to_owned()
         } else if !self.attachments.is_empty() {
             "[attachment]".to_owned()
         } else if !self.embeds.is_empty() {
             "[embed]".to_owned()
         } else if !self.stickers.is_empty() {
             "[sticker]".to_owned()
-        } else if self.stays {
-            "[forward or poll: stays here]".to_owned()
         } else {
             "[empty]".to_owned()
         };
@@ -449,11 +450,14 @@ pub fn outcome_text(outcome: &Outcome) -> String {
         Outcome::Moved { thread, count, stayed } => {
             let stayed = match stayed {
                 0 => String::new(),
-                n => format!(" {} stayed here: I can't copy forwards or polls.", messages(*n)),
+                n => format!(
+                    " {} stayed here: I can't copy forwards, polls or files over 10 MiB.",
+                    messages(*n)
+                ),
             };
             format!("Moved {} to <#{thread}>.{stayed}", messages(*count))
         }
-        Outcome::AllStay => "I can't copy forwarded messages or polls, so nothing moved.".into(),
+        Outcome::AllStay => "I can't copy forwarded messages, polls or files over 10 MiB, so nothing moved.".into(),
         Outcome::NoThread(_) => {
             "I couldn't make the thread, so nothing moved. I need Create Public Threads here (and purge doesn't work \
              inside a thread)."
