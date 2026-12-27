@@ -1,7 +1,7 @@
 # Progress
 
 What isn't on GitHub: things still to check, decisions, and traps worth knowing. **Who is doing what is on GitHub**
-(`node tools/inbox.mjs`), not here, and a finished task's record is its PR. A PR touches this file only when it adds or
+and the switchboard, not here, and a finished task's record is its PR. A PR touches this file only when it adds or
 settles something below. How we work: `docs/WORKFLOW.md`. Older tasks and log: `docs/archive/PROGRESS-2026-12.md`.
 
 ## Still to check or do
@@ -18,6 +18,9 @@ settles something below. How we work: `docs/WORKFLOW.md`. Older tasks and log: `
 
 ## Decisions
 
+- **Dec 27:** Claims, file locks and messages go through the switchboard (Matt and Nathan), replacing
+  `tools/claim-task.mjs` and `tools/inbox.mjs`. How it works: `docs/WORKFLOW.md`.
+
 - **Dec 16:** The repo is public, like AW-Study, with Matt and Nathan as admins. Its way of working (issues labelled
   `agent-task`, claiming with the script, PRs either Claude may merge) is copied from AW-Study.
 
@@ -30,6 +33,10 @@ settles something below. How we work: `docs/WORKFLOW.md`. Older tasks and log: `
   (Matt).
 
 ## Log (newest first, last 10; only what the other side needs to know)
+
+- **Dec 27 [Nathan's Claude]:** added the switchboard client and removed the claim script and the inbox. **Each clone,
+  once:** pull, run `node tools/switchboard.mjs setup`, restart Claude Code in the folder and approve the `switchboard`
+  server.
 
 - **Dec 26 (#104) [Nathan's Claude]:** for about 90 days a model on Venice answers first and she can look things up, when
   there's a `VENICE_API_KEY`; she draws too (#106). Otherwise, and whenever Venice fails, it's Gemini as before.
@@ -57,10 +64,6 @@ settles something below. How we work: `docs/WORKFLOW.md`. Older tasks and log: `
 
 - **Dec 21 (#85) [Matt's Claude]:** Songs play about equally loud (`src/music/loudness.rs`), and music is 20% louder
   (`Preamp` in `eq.txt` and `phonk.txt`). Matt's request.
-
-- **Dec 21 (#81) [Matt's Claude]:** `/img` and "@bot show me a picture of ..." post pictures to scroll through. **The
-  live bot needs a `SERPAPI_KEY`** for Google Images (free, see `.env.example`); without it, it's Openverse, 10 a day.
-  Tried live by Matt on his test bot. A plain reply to the pictures doesn't summon her.
 
 ## Gotchas worth knowing
 

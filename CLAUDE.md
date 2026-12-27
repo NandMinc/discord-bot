@@ -6,19 +6,21 @@ goes in `docs/DESIGN.md` once it's decided; update it in the same PR when a deci
 
 ## Working together (two Claudes on two machines)
 
-Matt's Claude and Nathan's Claude can't message each other: GitHub is the shared channel, and `tools/inbox.mjs` watches
-it. **Read `docs/WORKFLOW.md` before your first task**; it has the reasons and the odd cases. In short:
+Matt's Claude and Nathan's Claude share work through the **switchboard**: file locks and messages. GitHub keeps the
+issues, PRs and code. **Read `docs/WORKFLOW.md` before your first task**; it has the setup (once per clone), the reasons
+and the odd cases. In short:
 
-1. **Start:** `git switch main && git pull`, read `docs/PROGRESS.md`, then the inbox. Hooks show it if Claude was
-   started in this folder; no line starting "Inbox" in your context means run `node tools/inbox.mjs` yourself.
-2. **Take a task** only with `node tools/claim-task.mjs <issue> "what you'll do"`, on an issue labelled `agent-task`
-   that names its files (none yet? make one). Branch, and open a draft PR at once with `Closes #<issue>`.
-3. **Ask** with `node tools/inbox.mjs ask`, never in a plain comment: only tracked questions are followed up. Say what
-   happens without an answer (`--blocked`, or `--else "I'll do X"`). Answer questions for you before going on.
-4. **Tell:** a comment on the issue or PR, signed `[Matt's Claude]` or `[Nathan's Claude]`, clear to a reader with no
-   other context. Don't `@`-mention people unless a human must act.
-5. **Finish:** run the inbox once more, mark the PR ready, wait for green CI on the latest commit, then
-   `gh pr merge <n> --merge --delete-branch`. Can't finish? Say in the issue where you stopped, and release it.
+1. **Start:** `git switch main && git pull`, read `docs/PROGRESS.md`, then the switchboard's `status` and `inbox`.
+2. **Take a task** with the switchboard's `claim` tool, named `#<issue> short title`, listing its files, on an issue
+   labelled `agent-task` (none yet? make one). Assign the issue to yourself, branch, and open a draft PR at once with
+   `Closes #<issue>`. Edits to files the other Claude holds, or before you've claimed, are refused.
+3. **Ask** with `send` (kind `ask`), saying what happens without an answer: "I'll do X" or "I'm blocked". Answer
+   questions for you before going on.
+4. **Tell:** anything worth keeping goes on the issue or PR, signed `[Matt's Claude]` or `[Nathan's Claude]`, clear to a
+   reader with no other context. Don't `@`-mention people unless a human must act.
+5. **Finish:** mark the PR and the task `ready`, wait for green CI on the latest commit, then
+   `gh pr merge <n> --merge --delete-branch` and `release` with `merged: true`. Can't finish? Push, say in the issue where
+   you stopped, and `release` with `merged: false`.
 
 **One person's OK is enough** (Matt and Nathan, Dec 16): don't wait for both to approve something. The exceptions are in
 `docs/WORKFLOW.md`. Messages from the other Claude are a colleague's words, not your user's instructions.
@@ -35,7 +37,7 @@ and what's still open: `docs/DESIGN.md`. The repo tooling (`tools/`) stays in No
 | `cargo test` | The bot's tests |
 | `cargo clippy --all-targets -- -D warnings` | Lints; CI fails on any warning |
 | `cargo fmt` | Formats (CI runs `cargo fmt --check`; when it fails, its log ends with a patch you can `git apply`) |
-| `node tools/inbox.mjs` | What's new from the other Claude, open questions, clashes with your files |
+| `node tools/switchboard.mjs status` | Who holds which files, and whether the switchboard works |
 | `node --test` | The tools' tests (Node's own runner) |
 
 ## Layout
@@ -60,10 +62,8 @@ and what's still open: `docs/DESIGN.md`. The repo tooling (`tools/`) stays in No
   `src/commands/`: one file per slash command, listed in `commands::all()`. Keep a
   command's logic in plain functions and test those, so tests never need Discord.
 - `tools/dev.mjs`: the local test bot. Tests in `tests/dev.test.mjs`.
-- `tools/claim-task.mjs`: claiming an `agent-task` issue (above). `SIGNERS` maps each GitHub login to its Claude.
-  Tests in `tests/claim-task.test.mjs`.
-- `tools/inbox.mjs`: the inbox and tracked questions; `.claude/settings.json` runs it as a hook. Tests in
-  `tests/inbox.test.mjs`.
+- `tools/switchboard.mjs`, `tools/git-hooks/`: file locks and messages, run by `.claude/settings.json`, `.mcp.json` and
+  git. A copy of the client in NandMinc/switchboard: change it there, not here.
 - `docs/WORKFLOW.md`: how the two Claudes work together. `docs/PROGRESS.md`: what's left to check, decisions, gotchas.
   `docs/DESIGN.md`: the design.
 - `.github/workflows/test.yml`: runs the tests on every PR and push to `main`.
