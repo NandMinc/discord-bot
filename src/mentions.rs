@@ -24,7 +24,7 @@ use crate::ai::quota::pacific_date;
 use crate::db::Db;
 use crate::memory::{self, Memory};
 use crate::music::{player, wish};
-use crate::{Data, ai, banter, images, pictures, pings, whitelist};
+use crate::{Data, ai, banter, images, pictures, pings, search, whitelist};
 
 /// The AI's personality: plain text, built into the bot. Edit `src/personality.txt` and rebuild to change it.
 pub const PERSONALITY: &str = include_str!("personality.txt");
@@ -574,16 +574,24 @@ Never write the slot itself or any < > around your words. When you're only doing
 a picture, saving a name), one short sentence is all it takes, under about 100 characters: no lore, no sales pitch. The
 lines in capitals, like PLAY:, stay exactly as shown.";
 
-/// Everything she's told in a server: who she is, and what she can do there.
+/// What she's told in a server when she can't look things up.
+#[cfg(test)]
 pub fn server_instructions() -> String {
+    server_instructions_with(false)
+}
+
+/// Everything she's told in a server: who she is, and what she can do there. Looking things up only if she can
+/// (`src/search.rs`).
+pub fn server_instructions_with(can_search: bool) -> String {
     format!(
-        "{PERSONALITY}{}{}{}{}{}{}{OWN_WORDS}",
+        "{PERSONALITY}{}{}{}{}{}{}{}{OWN_WORDS}",
         memory::INSTRUCTIONS,
         pings::INSTRUCTIONS,
         whitelist::INSTRUCTIONS,
         images::INSTRUCTIONS,
         crate::time::INSTRUCTIONS,
-        wish::INSTRUCTIONS
+        wish::INSTRUCTIONS,
+        if can_search { search::INSTRUCTIONS } else { "" }
     )
 }
 
@@ -623,10 +631,18 @@ async fn answer_in_server(
         eprintln!("memory: {e}");
         Memory::default()
     });
+    let bare_prompt = prompt;
     let prompt = memory::with_memory(prompt, &memory, message.author.display_name(), today);
     let queue = player::queue_for_ai(&data.music, guild);
     let prompt = wish::with_queue(&prompt, queue.as_deref());
-    let answer = ai.try_ask_about(&server_instructions(), &prompt, shown, now).await?;
+    let instructions = server_instructions_with(ai.can_search(now));
+    let answer = ai.try_ask_about(&instructions, &prompt, shown, now).await?;
+    // Something to look up: she's asked again with what was found. The rest of this first answer still counts.
+    let (answer, query) = search::split(&answer);
+    let looked_up = match query {
+        Some(query) => Some(look_up(ai, bare_prompt, &query, now).await?),
+        None => None,
+    };
     let (answer, change) = memory::split(question, &answer, &memory, today);
     // A username can come from their notes too: "whitelist me" from someone who told her theirs before.
     let notes = memory.person.iter().map(|note| note.text.as_str());
@@ -634,7 +650,10 @@ async fn answer_in_server(
     let (answer, names) = whitelist::split(&said.join("\n"), &answer);
     let (text, wish) = wish::split(question, &prompt, &answer);
     // Only in her own words: a song's title in the note below mustn't ping anyone.
-    let (text, pinged) = pings::resolve(&text, &people);
+    let (text, pinged) = match looked_up {
+        Some(answer) => (answer, Vec::new()),
+        None => pings::resolve(&text, &people),
+    };
     let missed = memory::missed_forgetting(question, &memory, &change);
     let forgets = !change.forget.is_empty();
     if !change.is_empty() {
@@ -666,6 +685,24 @@ async fn answer_in_server(
     // Nothing but hidden lines: Discord refuses an empty message.
     let text = if text.is_empty() { "Hehe~".to_owned() } else { text };
     Ok((text, pinged))
+}
+
+/// Searches the web for `query` and answers `prompt` from what it finds, with where it's from in small print.
+async fn look_up(
+    ai: &ai::Ai<ai::gemini::Gemini>,
+    prompt: &str,
+    query: &str,
+    now: DateTime<Utc>,
+) -> Result<String, String> {
+    let found = ai.search(query, now).await;
+    let prompt = search::with_found(prompt, query, found.as_deref(), pacific_date(now));
+    let system = format!("{PERSONALITY}{}", search::ANSWER_INSTRUCTIONS);
+    let answer = ai.try_ask(&system, &prompt, now).await?;
+    let (answer, _) = search::split(&answer);
+    Ok(match search::sources(&found.unwrap_or_default()) {
+        Some(sources) => wish::with_note(&answer, &sources),
+        None => answer,
+    })
 }
 
 /// Replies to their message. It may ping `pinged`, and the asker if `ping_asker`, but nobody else, whatever the AI writes. `pictures`:
@@ -720,7 +757,9 @@ mod tests {
 
     #[test]
     fn the_examples_hold_no_replies_to_repeat() {
-        let instructions = server_instructions();
+        assert!(!server_instructions().contains("SEARCH:"), "only when she can");
+        let instructions = server_instructions_with(true);
+        assert!(instructions.contains("SEARCH:"));
         assert!(instructions.matches("You write:\n").count() >= 20);
         for example in instructions.split("You write:\n").skip(1) {
             let reply = example.lines().next().unwrap();

@@ -41,13 +41,15 @@ and what's still open: `docs/DESIGN.md`. The repo tooling (`tools/`) stays in No
 ## Layout
 
 - `src/main.rs`: startup (reads the settings, registers the commands, connects). `src/config.rs`: the settings
-  from the environment. `src/ai/`: Gemini (`gemini.rs`) and the daily quota (`quota.rs`).
+  from the environment. `src/ai/`: Gemini (`gemini.rs`), the daily quota (`quota.rs`),
+  and until about March 2027 Venice, asked first (`venice.rs`, `trial.rs`).
   `src/db/`: the SQLite storage and its migrations. `src/roles/`: reaction roles (the rules in `mod.rs`, the
   Discord calls in `discord.rs`).
   `src/mentions.rs`: what happens when the bot is @-mentioned; `src/personality.txt`: the AI's character.
   `src/memory/`: what she remembers about people and the server.
   `src/pictures.rs`: the pictures the AI is shown.
   `src/images/`: pictures from the web, for `/img` and the AI (finding them in `search.rs`).
+  `src/search.rs`: looking things up on the web, while Venice is there.
   `src/whitelist.rs`: asking for a place on the Minecraft server.
   `src/time.rs`: what time it is somewhere, each person's zone, and announced times.
   `src/pings.rs`: whom her answers may ping. `src/banter.rs`: her back-and-forth with other bots.

@@ -17,6 +17,7 @@ mod pings;
 mod purge;
 mod register;
 mod roles;
+mod search;
 mod time;
 mod whitelist;
 mod x;
@@ -28,6 +29,8 @@ use songbird::SerenityInit;
 
 use crate::ai::Ai;
 use crate::ai::gemini::Gemini;
+use crate::ai::trial::Trial;
+use crate::ai::venice::Venice;
 use crate::config::Config;
 use crate::health::Ready;
 
@@ -70,7 +73,7 @@ async fn main() {
         }
     };
     let dev_guild = config.dev_guild.map(serenity::GuildId::new);
-    let ai = match config.gemini {
+    let mut ai = match config.gemini {
         Some(gemini) => {
             println!("Mentions are answered by {}.", gemini.model);
             Some(Ai::new(Gemini::new(gemini.api_key, gemini.model), gemini.daily_limit))
@@ -80,6 +83,18 @@ async fn main() {
             None
         }
     };
+
+    // Only on top of Gemini, which takes over whenever Venice can't answer, and for good when it ends.
+    if let Some(venice) = config.venice {
+        match ai.take() {
+            Some(gemini) => {
+                println!("Venice is asked first: {}, {:?}.", venice.model, venice.limits);
+                let model = Venice::new(venice.api_key, venice.model);
+                ai = Some(gemini.with_trial(Trial::new(model, venice.limits)));
+            }
+            None => println!("VENICE_API_KEY needs a GEMINI_API_KEY too, to fall back on: not used."),
+        }
+    }
 
     let db = match db::Db::open(&config.database_path) {
         Ok(db) => db,

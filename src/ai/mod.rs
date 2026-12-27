@@ -1,7 +1,12 @@
-//! The AI behind `/chat`: a model to ask (Gemini, or a fake in tests) and the day's quota.
+//! The AI behind her answers: a model to ask (Gemini, or a fake in tests) and the day's quota. For now another model is
+//! asked first (`trial.rs`, `venice.rs`), and Gemini when that one can't answer.
 
+#[cfg(test)]
+mod brains;
 pub mod gemini;
 pub mod quota;
+pub mod trial;
+pub mod venice;
 
 use std::future::Future;
 use std::sync::Mutex;
@@ -9,6 +14,8 @@ use std::sync::Mutex;
 use chrono::{DateTime, Utc};
 
 use self::quota::{Quota, next_reset};
+use self::trial::Trial;
+use self::venice::{Found, Venice};
 
 /// Why a model gave no answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,12 +61,18 @@ pub trait Model: Sync {
         prompt: &str,
         pictures: &[Picture],
     ) -> impl Future<Output = Result<String, AiError>> + Send;
+
+    /// What it spent since this was last called, in dollars. Free unless it says otherwise.
+    fn take_bill(&self) -> f64 {
+        0.0
+    }
 }
 
-/// A model and the day's quota.
-pub struct Ai<M> {
+/// A model and the day's quota, and maybe another model that's asked first.
+pub struct Ai<M, V = Venice> {
     pub model: M,
     pub quota: Mutex<Quota>,
+    trial: Option<Trial<V>>,
 }
 
 impl<M: Model> Ai<M> {
@@ -67,7 +80,32 @@ impl<M: Model> Ai<M> {
         Self {
             model,
             quota: Mutex::new(Quota::new(daily_limit)),
+            trial: None,
         }
+    }
+
+    /// Searches the web, or `None` when that isn't possible (now).
+    pub async fn search(&self, query: &str, now: DateTime<Utc>) -> Option<Vec<Found>> {
+        let trial = self.trial.as_ref().filter(|trial| trial.is_open(now))?;
+        let found = trial.model.search(query).await;
+        trial.settle(found.as_ref().err(), now);
+        found.ok()
+    }
+}
+
+impl<M: Model, V: Model> Ai<M, V> {
+    /// With a model that's asked first, as long as it may be.
+    pub fn with_trial<W: Model>(self, trial: Trial<W>) -> Ai<M, W> {
+        Ai {
+            model: self.model,
+            quota: self.quota,
+            trial: Some(trial),
+        }
+    }
+
+    /// Whether she can look things up now.
+    pub fn can_search(&self, now: DateTime<Utc>) -> bool {
+        self.trial.as_ref().is_some_and(|trial| trial.is_open(now))
     }
 
     /// Asks the model, minding the quota, and returns what to show the user: the answer or why there isn't one.
@@ -90,6 +128,12 @@ impl<M: Model> Ai<M> {
         pictures: &[Picture],
         now: DateTime<Utc>,
     ) -> Result<String, String> {
+        // Before the quota: that one is Gemini's.
+        if let Some(trial) = &self.trial
+            && let Some(answer) = trial.ask(system, prompt, pictures, now).await
+        {
+            return Ok(answer);
+        }
         if let Err(out) = self.quota.lock().expect("quota lock").take(now) {
             return Err(out_of_usage(out.resets_at));
         }
@@ -320,6 +364,49 @@ mod tests {
         assert_eq!(ask(2, None).await, busy, "only once");
         assert_eq!(ask(1, Some(1)).await, busy, "the retry counts against the day's limit");
         assert_eq!(ask(1, Some(2)).await, "Hi!");
+    }
+
+    fn trial(result: Result<&str, AiError>) -> Trial<Fake> {
+        let limits = trial::Limits {
+            until: Some("2027-03-25".parse().unwrap()),
+            daily_usd: 1.0,
+        };
+        Trial::new(Fake::new(result), limits)
+    }
+
+    #[tokio::test]
+    async fn the_model_on_trial_answers_first_without_using_geminis_quota() {
+        let ai = Ai::new(Fake::new(Ok("Gemini")), Some(1)).with_trial(trial(Ok("Venice")));
+        for _ in 0..3 {
+            assert_eq!(ai.ask("", "?", utc(NOW)).await, "Venice");
+        }
+        assert!(ai.can_search(utc(NOW)));
+        // Its last day has passed: Gemini, with its whole quota left.
+        let after = utc("2027-03-25T00:00:00Z");
+        assert_eq!(ai.ask("", "?", after).await, "Gemini");
+        assert!(!ai.can_search(after));
+    }
+
+    #[tokio::test]
+    async fn whatever_goes_wrong_with_the_model_on_trial_gemini_answers_the_same_question() {
+        for error in [
+            AiError::OutOfUsageToday,
+            AiError::KeyRejected,
+            AiError::Busy,
+            AiError::Overloaded,
+            AiError::Blocked("no".into()),
+            AiError::Empty,
+            AiError::Unreachable("timed out".into()),
+            AiError::Failed("HTTP 404".into()),
+        ] {
+            let ai = Ai::new(Echo, None).with_trial(trial(Err(error.clone())));
+            assert_eq!(ai.try_ask("a", "b", utc(NOW)).await, Ok("a | b".into()), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn without_a_model_on_trial_she_cannot_search() {
+        assert!(!Ai::new(Echo, None).can_search(utc(NOW)));
     }
 
     #[test]

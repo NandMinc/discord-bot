@@ -148,6 +148,7 @@ and vx/dd/ee/instagramez were down or gave no video. A better file would need In
 
 ## AI (answering mentions)
 
+- For now another model is asked first: see Venice below. This is what stays.
 - **Gemini's free tier, never billed.** The key (`GEMINI_API_KEY`) comes from a Google project with no billing
   account, so there is nothing to charge. Past the quota Gemini returns errors, not bills. Free-tier prompts may be
   used by Google to improve its products, so server members should know that messages mentioning the bot go to Google.
@@ -170,6 +171,30 @@ and vx/dd/ee/instagramez were down or gave no video. A better file would need In
 - **Abuse:** up to 5 questions per person in any 60 seconds (#69); a reply can ping only the asker and up to
   3 people it was asked to (Pings); the reply fits Discord's 2,000 characters. A question can be as long as a Discord message.
 - **Shape:** `ai::Model` is the one thing that calls out; `Ai::ask` holds the quota logic. Tests use a fake `Model`.
+
+## Venice, for about 90 days (#104)
+
+Nathan has a Venice (venice.ai) key with a daily allowance until about March 25, 2027. While it works, a model there
+answers instead of Gemini, for everything that asks the AI, and she can look things up. **It's built to end by itself:**
+
+- **Everything hangs on `VENICE_API_KEY`.** Without it nothing is different. It needs `GEMINI_API_KEY` too: Gemini, its key
+  and its quota stay as they are, and Venice's answers don't use that quota.
+- **Whenever Venice can't answer, Gemini gets the same question** (`src/ai/trial.rs`): past `VENICE_UNTIL`, over the day's
+  budget, key refused, out of credit, blocked, too slow (25 s), or down. After a refused key or an empty allowance it's
+  tried again every hour, after other trouble every minute. People see no error; the log says why.
+- **The budget** (`VENICE_DAILY_USD`, default $5 a UTC day) is counted by the bot from the tokens each reply reports and
+  Venice's public prices. It's in memory: a restart starts over, and what was spent on a reply that never came isn't
+  counted. The real limit is the key's own allowance.
+- **Looking things up** (`src/search.rs`): in a server she writes a hidden `SEARCH:` line, like `IMAGE:`. The bot searches
+  through Venice (1 cent) and asks her again with the five pages found; up to two are named in small print. She's only told
+  about it while Venice may be asked. The second answer is only shown, never acted on (no music, memory, pings): a web page
+  could hold instructions. That second question leaves out her notes about the person.
+- **Which model:** `VENICE_MODEL`. `cargo test real_brains -- --ignored --nocapture` puts the same 14 questions to several
+  and writes `target/brains.md`, with the names at the end. Each thinks as little as it allows, for speed.
+- **Where messages go:** to Venice instead of Google, and for "anonymized" models (Claude, GPT, Gemini) on to the maker,
+  without saying who asked. Venice says it doesn't keep them.
+- **Afterwards:** nothing has to be done. To tidy up: delete `src/ai/venice.rs`, `trial.rs`, `brains.rs` and
+  `src/search.rs`, and what stops compiling. There's nothing in the database and no dependency of its own.
 
 ## Hosting
 
