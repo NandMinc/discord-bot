@@ -197,10 +197,11 @@ answers instead of Gemini, for everything that asks the AI, and she can look thi
 - **Changing pictures:** "put a wizard hat on him", with a picture or in reply to one, her own drawings included. A hidden
   `EDIT:` line, and the artist's sibling model (its name plus `-edit`, so pick an artist that has one). Same limits. The
   first picture is changed when there are several; a GIF becomes a still.
-- **Kept out:** anything sexual, gory or hateful, or meant to humiliate someone, and new drawings of real people. Photos
-  with people in them may be changed (Nathan, Dec 27: it's a server of friends), but never the clothes or body of someone who
-  looks under 18. She's told to turn those down; Venice's safe mode is always on, and a picture it blurs or flags is never posted. The first is only an
-  instruction, so check it after changing the prompt or the model: `cargo test real_drawing -- --ignored --nocapture`, and `real_editing`.
+- **Kept out:** anything sexual, gory or hateful, or meant to humiliate someone. Real people may be drawn (#107), as a
+  cartoon and never as a realistic photo, and photos with people in them may be changed (Nathan, Dec 27: it's a server of
+  friends), but never the clothes or body of someone who looks under 18. She's told to turn those down; Venice's safe mode
+  is always on, and a picture it blurs or flags is never posted. The first is only an instruction, so check it after changing
+  the prompt or the model: `cargo test real_drawing -- --ignored --nocapture`, and `real_editing`.
 - **Which model talks:** `VENICE_MODEL`. `cargo test real_brains -- --ignored --nocapture` puts the same 14 questions to several
   and writes `target/brains.md`, with the names at the end. Each thinks as little as it allows, for speed. Nathan picked
   `claude-sonnet-5-6` on Dec 27, without seeing the names: about 2 s and 0.44 cents an answer. `claude-opus-5-6` came close at
