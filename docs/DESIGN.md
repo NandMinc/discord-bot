@@ -190,7 +190,9 @@ answers instead of Gemini, for everything that asks the AI, and she can look thi
   about it while Venice may be asked. The second answer is only shown, never acted on (no music, memory, pings): a web page
   could hold instructions. That second question leaves out her notes about the person.
 - **Which model:** `VENICE_MODEL`. `cargo test real_brains -- --ignored --nocapture` puts the same 14 questions to several
-  and writes `target/brains.md`, with the names at the end. Each thinks as little as it allows, for speed.
+  and writes `target/brains.md`, with the names at the end. Each thinks as little as it allows, for speed. Nathan picked
+  `claude-sonnet-5-6` on Dec 27, without seeing the names: about 2 s and 0.44 cents an answer. `claude-opus-5-6` came close at
+  twice the price; `kimi-k3-1-pro` once answered with a page of its own thinking, and `grok-4-7` took up to 28 s.
 - **Where messages go:** to Venice instead of Google, and for "anonymized" models (Claude, GPT, Gemini) on to the maker,
   without saying who asked. Venice says it doesn't keep them.
 - **Afterwards:** nothing has to be done. To tidy up: delete `src/ai/venice.rs`, `trial.rs`, `brains.rs` and
