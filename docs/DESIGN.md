@@ -182,7 +182,7 @@ answers instead of Gemini, for everything that asks the AI, and she can look thi
 - **Whenever Venice can't answer, Gemini gets the same question** (`src/ai/trial.rs`): past `VENICE_UNTIL`, over the day's
   budget, key refused, out of credit, blocked, too slow (25 s), or down. After a refused key or an empty allowance it's
   tried again every hour, after other trouble every minute. People see no error; the log says why.
-- **The budget** (`VENICE_DAILY_USD`, default $5 a UTC day) is counted by the bot from the tokens each reply reports and
+- **The budget** (`VENICE_DAILY_USD`, default $8.50 a UTC day, of the key's $10) is counted by the bot from the tokens each reply reports and
   Venice's public prices. It's in memory: a restart starts over, and what was spent on a reply that never came isn't
   counted. The real limit is the key's own allowance.
 - **Looking things up** (`src/search.rs`): in a server she writes a hidden `SEARCH:` line, like `IMAGE:`. The bot searches
@@ -190,9 +190,10 @@ answers instead of Gemini, for everything that asks the AI, and she can look thi
   about it while Venice may be asked. The second answer is only shown, never acted on (no music, memory, pings): a web page
   could hold instructions. That second question leaves out her notes about the person.
 - **Drawing** (#106, `src/draw.rs`): "@bot draw me a ghost running a tea shop", in a server. A hidden `DRAW:` line says
-  what; the picture comes with her reply, without a label (Nathan, Dec 27). 5 a person a UTC day (in memory), and each counts against
-  the budget. `VENICE_IMAGE_MODEL`, default `muse-image-2`: 2 cents, about 10 s; Nathan and friends picked it on Dec 27 from
-  six models' drawings, without the names. Without Venice she says she can't draw and offers to look for a picture.
+  what; the picture comes with her reply, without a label (Nathan, Dec 27). 10 a person and 50 for everyone a UTC
+  day (in memory; Nathan, Dec 27: five people may use them all up), changes included, and each counts against the budget.
+  `VENICE_IMAGE_MODEL`, default `muse-image-2`: 2 cents, about 10 s; Nathan and friends picked it on Dec 27 from six
+  models' drawings, without the names. Without Venice she says she can't draw and offers to look for a picture.
 - **Changing pictures:** "put a wizard hat on him", with a picture or in reply to one, her own drawings included. A hidden
   `EDIT:` line, and the artist's sibling model (its name plus `-edit`, so pick an artist that has one). Same limits. The
   first picture is changed when there are several; a GIF becomes a still.

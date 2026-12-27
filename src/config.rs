@@ -20,7 +20,7 @@ pub const DEFAULT_VENICE_MODEL: &str = "claude-sonnet-5-6";
 /// The model that draws unless `VENICE_IMAGE_MODEL` says otherwise.
 pub const DEFAULT_VENICE_IMAGE_MODEL: &str = "muse-image-2";
 /// What the bot spends on Venice in a day at most unless `VENICE_DAILY_USD` says otherwise.
-pub const DEFAULT_VENICE_DAILY_USD: f64 = 5.0;
+pub const DEFAULT_VENICE_DAILY_USD: f64 = 8.5;
 
 /// The program that finds music on YouTube when `YTDLP` isn't set.
 pub const DEFAULT_YTDLP: &str = "yt-dlp";

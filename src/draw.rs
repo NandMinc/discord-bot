@@ -16,8 +16,9 @@ const DRAW: &str = "DRAW:";
 const EDIT: &str = "EDIT:";
 /// A longer description than this is cut.
 const MAX_PROMPT_CHARS: usize = 1000;
-/// How many pictures one person gets in a day (UTC, like the budget).
-pub const A_DAY: u32 = 5;
+/// How many pictures one person gets in a (UTC) day, and everyone together: so five people can use them all up.
+pub const A_DAY: u32 = 10;
+pub const A_DAY_FOR_ALL: u32 = 50;
 
 /// Added to the AI's instructions while she can draw.
 pub const INSTRUCTIONS: &str = "
@@ -138,29 +139,50 @@ pub struct Allowance {
     had: Mutex<(Option<NaiveDate>, HashMap<u64, u32>)>,
 }
 
+/// Whose pictures are used up for today.
+#[derive(Debug, PartialEq, Eq)]
+pub enum UsedUp {
+    Theirs,
+    Everyones,
+}
+
 impl Allowance {
-    /// Counts one picture for `person`, or says no.
-    pub fn take(&self, person: u64, now: DateTime<Utc>) -> bool {
+    /// Counts one picture for `person`, or says whose are used up. A no doesn't count.
+    pub fn take(&self, person: u64, now: DateTime<Utc>) -> Result<(), UsedUp> {
         let mut had = self.had.lock().expect("allowance lock");
         let today = Some(now.date_naive());
         if had.0 != today {
             *had = (today, HashMap::new());
         }
+        let all: u32 = had.1.values().sum();
         let count = had.1.entry(person).or_default();
+        if *count >= A_DAY {
+            return Err(UsedUp::Theirs);
+        }
+        if all >= A_DAY_FOR_ALL {
+            return Err(UsedUp::Everyones);
+        }
         *count += 1;
-        *count <= A_DAY
+        Ok(())
     }
 }
 
-/// When they've had all of today's.
-pub fn enough(now: DateTime<Utc>) -> String {
+/// When there are none left today.
+pub fn enough(whose: &UsedUp, now: DateTime<Utc>) -> String {
     let tomorrow = now
         .date_naive()
         .succ_opt()
         .expect("not the last day ever")
         .and_hms_opt(0, 0, 0);
     let t = tomorrow.expect("midnight exists").and_utc().timestamp();
-    format!("That's {A_DAY} drawings from me already! My brush is resting until <t:{t}:t>.")
+    match whose {
+        UsedUp::Theirs => {
+            format!("That's {A_DAY} drawings from me already! My brush is resting until <t:{t}:t>.")
+        }
+        UsedUp::Everyones => {
+            format!("You lot have had {A_DAY_FOR_ALL} drawings out of me today! My brush is resting until <t:{t}:t>.")
+        }
+    }
 }
 
 /// Why there's no picture, for people.
@@ -195,18 +217,34 @@ mod tests {
     }
 
     #[test]
-    fn each_person_gets_a_few_a_day() {
+    fn each_person_gets_a_few_a_day_and_so_does_everyone_together() {
         let allowance = Allowance::default();
         let at = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
         let evening = at("2027-01-05T23:59:59Z");
-        for _ in 0..A_DAY {
-            assert!(allowance.take(1, evening));
+        let people = u64::from(A_DAY_FOR_ALL / A_DAY);
+        for person in 1..=people {
+            for _ in 0..A_DAY {
+                assert_eq!(allowance.take(person, evening), Ok(()));
+            }
+            assert_eq!(allowance.take(person, evening), Err(UsedUp::Theirs));
         }
-        assert!(!allowance.take(1, evening));
-        assert!(allowance.take(2, evening), "someone else's are their own");
-        assert!(allowance.take(1, at("2027-01-06T00:00:00Z")));
+        assert_eq!(allowance.take(people + 1, evening), Err(UsedUp::Everyones));
+        assert_eq!(allowance.take(1, at("2027-01-06T00:00:00Z")), Ok(()));
         let midnight = at("2027-01-06T00:00:00Z").timestamp();
-        assert!(enough(evening).contains(&format!("<t:{midnight}:t>")));
+        for (whose, count) in [(UsedUp::Theirs, A_DAY), (UsedUp::Everyones, A_DAY_FOR_ALL)] {
+            let said = enough(&whose, evening);
+            assert!(said.contains(&format!("<t:{midnight}:t>")) && said.contains(&count.to_string()));
+        }
+    }
+
+    #[test]
+    fn a_no_does_not_use_up_anyone_elses() {
+        let allowance = Allowance::default();
+        let now = "2027-01-05T12:00:00Z".parse().unwrap();
+        for _ in 0..A_DAY_FOR_ALL * 2 {
+            let _ = allowance.take(1, now);
+        }
+        assert_eq!(allowance.take(2, now), Ok(()));
     }
 
     #[test]

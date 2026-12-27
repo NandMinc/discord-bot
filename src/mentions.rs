@@ -534,8 +534,8 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                     };
                     if original == Some(None) {
                         answer = draw::NO_PICTURE.to_owned();
-                    } else if !data.drawings.take(message.author.id.get(), now) {
-                        answer = draw::enough(now);
+                    } else if let Err(whose) = data.drawings.take(message.author.id.get(), now) {
+                        answer = draw::enough(&whose, now);
                     } else {
                         match ai.draw(what, original.flatten(), Utc::now()).await {
                             Ok(picture) => drawing = Some(picture),
