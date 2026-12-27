@@ -93,11 +93,11 @@ impl<M: Model> Ai<M> {
         found.ok()
     }
 
-    /// Draws a picture, or says why not.
-    pub async fn draw(&self, what: &str, now: DateTime<Utc>) -> Result<Drawing, AiError> {
+    /// Draws a picture, or changes `original`, or says why not.
+    pub async fn draw(&self, what: &str, original: Option<&Picture>, now: DateTime<Utc>) -> Result<Drawing, AiError> {
         let trial = self.trial.as_ref().filter(|trial| trial.is_open(now));
         let trial = trial.ok_or(AiError::OutOfUsageToday)?;
-        let drawing = trial.model.draw(what).await;
+        let drawing = trial.model.draw(what, original).await;
         trial.settle_extra(drawing.as_ref().err(), now);
         drawing
     }

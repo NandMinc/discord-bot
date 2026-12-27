@@ -87,7 +87,8 @@ fn drawing_price(list: &Value, model: &str) -> Option<f64> {
     let pricing = &found["model_spec"]["pricing"];
     let sizes = &pricing["resolutions"];
     let usd = |price: &Value| price["usd"].as_f64();
-    usd(&pricing["generation"]).or(usd(&sizes["1K"])).or(usd(&sizes["2K"]))
+    let flat = usd(&pricing["generation"]).or(usd(&pricing["inpaint"]));
+    flat.or(usd(&sizes["1K"])).or(usd(&sizes["2K"]))
 }
 
 /// What a reply cost, in dollars, from the tokens it says it used.
@@ -131,6 +132,21 @@ fn request_body(model: &str, effort: Option<&str>, system: &str, prompt: &str, p
 /// `safe_mode` is always on: Venice blurs adult pictures, and those aren't posted.
 fn drawing_body(artist: &str, what: &str) -> Value {
     json!({ "model": artist, "prompt": what, "safe_mode": true, "return_binary": true, "format": "webp" })
+}
+
+/// The model that changes pictures: the artist's own sibling, by Venice's naming.
+fn editor(artist: &str) -> String {
+    format!("{artist}-edit")
+}
+
+fn editing_body(artist: &str, change: &str, original: &Picture) -> Value {
+    json!({
+        "model": editor(artist),
+        "prompt": change,
+        "image": BASE64_STANDARD.encode(&original.data),
+        "safe_mode": true,
+        "output_format": "webp",
+    })
 }
 
 fn parse_reply(reply: &Value) -> Result<String, AiError> {
@@ -210,6 +226,7 @@ pub struct Venice {
     artist: String,
     about: OnceCell<About>,
     drawing_usd: OnceCell<f64>,
+    editing_usd: OnceCell<f64>,
     /// What was spent since it was last asked, in dollars.
     bill: Mutex<f64>,
 }
@@ -227,6 +244,7 @@ impl Venice {
             artist,
             about: OnceCell::new(),
             drawing_usd: OnceCell::new(),
+            editing_usd: OnceCell::new(),
             bill: Mutex::default(),
         }
     }
@@ -254,31 +272,38 @@ impl Venice {
         asked.await.map_err(failed)?.json().await.map_err(failed)
     }
 
-    async fn drawing_usd(&self) -> f64 {
+    /// What a picture costs, read from the list once: a new one (`image`) or a changed one (`inpaint`, as Venice calls it).
+    async fn picture_usd(&self, known: &OnceCell<f64>, kind: &str, model: &str) -> f64 {
         let read = async || -> Result<f64, String> {
-            let list = self.list("image").await?;
-            drawing_price(&list, &self.artist).ok_or_else(|| format!("{} isn't on the list", self.artist))
+            let list = self.list(kind).await?;
+            drawing_price(&list, model).ok_or_else(|| format!("{model} isn't on the list"))
         };
-        match self.drawing_usd.get_or_try_init(read).await {
+        match known.get_or_try_init(read).await {
             Ok(usd) => *usd,
             Err(why) => {
-                eprintln!("AI: couldn't read the price of a drawing: {why}");
+                eprintln!("AI: couldn't read the price of a picture: {why}");
                 UNKNOWN_DRAWING_USD
             }
         }
     }
 
-    /// Draws a picture. One that Venice blurs or flags is `Blocked`, and never returned.
-    pub async fn draw(&self, what: &str) -> Result<Drawing, AiError> {
+    /// Draws a picture, or makes a change to `original`. One that Venice blurs or flags is `Blocked`, and never returned.
+    pub async fn draw(&self, what: &str, original: Option<&Picture>) -> Result<Drawing, AiError> {
         let unreachable = |e: reqwest::Error| AiError::Unreachable(e.without_url().to_string());
-        let usd = self.drawing_usd().await;
-        let request = self
-            .http
-            .post(format!("{BASE_URL}/image/generate"))
-            .bearer_auth(&self.api_key);
-        let request = request
-            .timeout(DRAWING_PATIENCE)
-            .json(&drawing_body(&self.artist, what));
+        let (usd, path, body) = match original {
+            None => {
+                let usd = self.picture_usd(&self.drawing_usd, "image", &self.artist).await;
+                (usd, "/image/generate", drawing_body(&self.artist, what))
+            }
+            Some(original) => {
+                let usd = self
+                    .picture_usd(&self.editing_usd, "inpaint", &editor(&self.artist))
+                    .await;
+                (usd, "/image/edit", editing_body(&self.artist, what, original))
+            }
+        };
+        let request = self.http.post(format!("{BASE_URL}{path}")).bearer_auth(&self.api_key);
+        let request = request.timeout(DRAWING_PATIENCE).json(&body);
         let response = request.send().await.map_err(unreachable)?;
         let status = response.status().as_u16();
         if status != 200 {
@@ -431,11 +456,21 @@ mod tests {
         assert_eq!(drawing_price(&list, "flat"), Some(0.01));
         assert_eq!(drawing_price(&list, "sized"), Some(0.03));
         assert_eq!(drawing_price(&list, "gone"), None);
+        let edits =
+            json!({ "data": [{ "id": "a-edit", "model_spec": { "pricing": { "inpaint": { "usd": 0.02 } } } }] });
+        assert_eq!(drawing_price(&edits, &editor("a")), Some(0.02));
     }
 
     #[test]
     fn a_blurred_or_flagged_picture_is_never_shown() {
         assert_eq!(drawing_body("m", "a frog")["safe_mode"], true);
+        let original = Picture {
+            mime: "image/webp",
+            data: b"hi".to_vec(),
+        };
+        let edit = editing_body("m", "a hat", &original);
+        assert_eq!((&edit["safe_mode"], &edit["image"]), (&json!(true), &json!("aGk=")));
+        assert_eq!(edit["model"], "m-edit");
         let read = |flags: &[(&str, &str)]| {
             let header = |name: &str| flags.iter().find(|(n, _)| *n == name).map(|(_, v)| (*v).to_owned());
             read_drawing(header, vec![1])

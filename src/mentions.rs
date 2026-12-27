@@ -528,14 +528,20 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                 let (rest, wanted) = draw::split(&answer);
                 answer = rest;
                 if let Some(wanted) = wanted.filter(|_| !from_bot && message.guild_id.is_some()) {
-                    if data.drawings.take(message.author.id.get(), now) {
-                        match ai.draw(&wanted, Utc::now()).await {
+                    let (what, original) = match &wanted {
+                        draw::Wanted::Draw(what) => (what, None),
+                        draw::Wanted::Edit(change) => (change, Some(shown.first())),
+                    };
+                    if original == Some(None) {
+                        answer = draw::NO_PICTURE.to_owned();
+                    } else if !data.drawings.take(message.author.id.get(), now) {
+                        answer = draw::enough(now);
+                    } else {
+                        match ai.draw(what, original.flatten(), Utc::now()).await {
                             Ok(picture) => drawing = Some(picture),
                             // Instead of her reply, which says it's on its way.
                             Err(why) => answer = draw::explain(&why).to_owned(),
                         }
-                    } else {
-                        answer = draw::enough(now);
                     }
                 }
                 // Asked the time somewhere: the bot fills it in (src/time.rs).
