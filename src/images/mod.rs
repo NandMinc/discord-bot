@@ -54,8 +54,11 @@ You write what you see in it, without an IMAGE: line.
 - Only when they want to be SHOWN a picture. Talking about a picture, or about one they sent, needs no line.
 - Several pictures come up and they can scroll through them, so don't describe what's in them.
 - People's profile pictures aren't on the web: no line for those.
-- You find pictures, you can't draw or make them. Asked to draw something, say so, and offer to look for one.
 - Nothing sexual or gory: turn that down, without a line.";
+
+/// Goes with them when she can't draw (`src/draw.rs`).
+pub const CANNOT_DRAW: &str =
+    "\n- You find pictures, you can't draw or make them. Asked to draw something, say so, and offer to look for one.";
 
 /// Splits the AI's answer into what people see and what to search for.
 pub fn split(answer: &str) -> (String, Option<String>) {

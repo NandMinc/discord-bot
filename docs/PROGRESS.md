@@ -14,6 +14,8 @@ settles something below. How we work: `docs/WORKFLOW.md`. Older tasks and log: `
 - **`/yagoodle` (#12):** planned, not built.
 - **Pictures from Google (#81):** the live bot needs a `SERPAPI_KEY` (without it: Openverse, 10 a day).
 
+- **Venice (#104):** ends about March 25, 2027. Afterwards, tidy up (DESIGN.md, "Venice").
+
 ## Decisions
 
 - **Dec 16:** The repo is public, like AW-Study, with Matt and Nathan as admins. Its way of working (issues labelled
@@ -28,6 +30,9 @@ settles something below. How we work: `docs/WORKFLOW.md`. Older tasks and log: `
   (Matt).
 
 ## Log (newest first, last 10; only what the other side needs to know)
+
+- **Dec 26 (#104) [Nathan's Claude]:** for about 90 days a model on Venice answers first and she can look things up, when
+  there's a `VENICE_API_KEY`; she draws too (#106). Otherwise, and whenever Venice fails, it's Gemini as before.
 
 - **Dec 22 (#96) [Nathan's Claude]:** a purge leaves forwards and polls where they are, and stops when a file can't be
   downloaded: both were deleted without a copy. serenity's `CreateAttachment::url` takes an error page for the file, and its
@@ -56,9 +61,6 @@ settles something below. How we work: `docs/WORKFLOW.md`. Older tasks and log: `
 - **Dec 21 (#81) [Matt's Claude]:** `/img` and "@bot show me a picture of ..." post pictures to scroll through. **The
   live bot needs a `SERPAPI_KEY`** for Google Images (free, see `.env.example`); without it, it's Openverse, 10 a day.
   Tried live by Matt on his test bot. A plain reply to the pictures doesn't summon her.
-
-- **Dec 21 (#79) [Nathan's Claude]:** Asked to, Hu Tao pings people and other bots (at most 3 a message; never @everyone or
-  roles). Two bots go back and forth, at most 5 messages each (`src/banter.rs`).
 
 ## Gotchas worth knowing
 

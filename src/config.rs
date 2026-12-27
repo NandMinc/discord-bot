@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use crate::ai::trial::Limits;
+
 /// The health check's port when `HEALTH_PORT` isn't set.
 pub const DEFAULT_HEALTH_PORT: u16 = 8080;
 
@@ -13,11 +15,18 @@ pub const DEFAULT_DATABASE_PATH: &str = "bot.db";
 /// even with thinking off.
 pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
 
+/// The model on Venice unless `VENICE_MODEL` says otherwise.
+pub const DEFAULT_VENICE_MODEL: &str = "claude-sonnet-5-6";
+/// The model that draws unless `VENICE_IMAGE_MODEL` says otherwise.
+pub const DEFAULT_VENICE_IMAGE_MODEL: &str = "muse-image-2";
+/// What the bot spends on Venice in a day at most unless `VENICE_DAILY_USD` says otherwise.
+pub const DEFAULT_VENICE_DAILY_USD: f64 = 8.5;
+
 /// The program that finds music on YouTube when `YTDLP` isn't set.
 pub const DEFAULT_YTDLP: &str = "yt-dlp";
 
 /// What the bot needs to start.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 pub struct Config {
     /// The bot token (`DISCORD_TOKEN`). Never printed: see the `Debug` impl.
     pub token: String,
@@ -30,6 +39,8 @@ pub struct Config {
     pub database_path: String,
     /// Gemini, for `/chat`. `None` when `GEMINI_API_KEY` is unset: the bot still runs, and `/chat` says so.
     pub gemini: Option<GeminiConfig>,
+    /// Venice, asked before Gemini for as long as it lasts (`src/ai/trial.rs`). `None` when `VENICE_API_KEY` is unset.
+    pub venice: Option<VeniceConfig>,
     /// The `yt-dlp` command, split at spaces (`YTDLP`, default `yt-dlp`): see `src/music/`. Without the program
     /// the bot still runs, and `/play` says so.
     pub ytdlp: Vec<String>,
@@ -52,6 +63,19 @@ pub struct GeminiConfig {
     pub daily_limit: Option<u32>,
 }
 
+/// Settings for Venice.
+#[derive(Clone, PartialEq)]
+pub struct VeniceConfig {
+    /// `VENICE_API_KEY`. Never printed.
+    pub api_key: String,
+    /// `VENICE_MODEL`, or [`DEFAULT_VENICE_MODEL`].
+    pub model: String,
+    /// `VENICE_IMAGE_MODEL`, or [`DEFAULT_VENICE_IMAGE_MODEL`].
+    pub artist: String,
+    /// `VENICE_UNTIL` (the first day without it) and `VENICE_DAILY_USD`.
+    pub limits: Limits,
+}
+
 /// Why the settings couldn't be read. The messages never include a secret.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ConfigError {
@@ -61,6 +85,8 @@ pub enum ConfigError {
     BadGuildId(String),
     BadHealthPort(String),
     BadDailyLimit(String),
+    BadVeniceUntil(String),
+    BadVeniceDailyUsd(String),
 }
 
 impl fmt::Display for ConfigError {
@@ -78,6 +104,10 @@ impl fmt::Display for ConfigError {
             ),
             Self::BadGuildId(raw) => write!(f, "DEV_GUILD_ID must be a server ID (a positive number), not {raw:?}."),
             Self::BadDailyLimit(raw) => write!(f, "GEMINI_DAILY_LIMIT must be a positive whole number, not {raw:?}."),
+            Self::BadVeniceUntil(raw) => write!(f, "VENICE_UNTIL must be a day like 2027-03-25, not {raw:?}."),
+            Self::BadVeniceDailyUsd(raw) => {
+                write!(f, "VENICE_DAILY_USD must be a number of dollars above 0, not {raw:?}.")
+            }
             Self::BadHealthPort(raw) => write!(f, "HEALTH_PORT must be a port number (1 to 65535), not {raw:?}."),
         }
     }
@@ -93,6 +123,7 @@ impl fmt::Debug for Config {
             .field("health_port", &self.health_port)
             .field("database_path", &self.database_path)
             .field("gemini", &self.gemini)
+            .field("venice", &self.venice)
             .field("ytdlp", &self.ytdlp)
             .field("tuning_dir", &self.tuning_dir)
             .field("serpapi_key", &self.serpapi_key.as_ref().map(|_| "<redacted>"))
@@ -106,6 +137,17 @@ impl fmt::Debug for GeminiConfig {
             .field("api_key", &"<redacted>")
             .field("model", &self.model)
             .field("daily_limit", &self.daily_limit)
+            .finish()
+    }
+}
+
+impl fmt::Debug for VeniceConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VeniceConfig")
+            .field("api_key", &"<redacted>")
+            .field("model", &self.model)
+            .field("artist", &self.artist)
+            .field("limits", &self.limits)
             .finish()
     }
 }
@@ -147,6 +189,26 @@ impl Config {
                     .transpose()?,
             }),
         };
+        let venice = match read("VENICE_API_KEY") {
+            None => None,
+            Some(api_key) => Some(VeniceConfig {
+                api_key,
+                model: read("VENICE_MODEL").unwrap_or_else(|| DEFAULT_VENICE_MODEL.to_owned()),
+                artist: read("VENICE_IMAGE_MODEL").unwrap_or_else(|| DEFAULT_VENICE_IMAGE_MODEL.to_owned()),
+                limits: Limits {
+                    until: read("VENICE_UNTIL")
+                        .map(|raw| raw.parse().map_err(|_| ConfigError::BadVeniceUntil(raw)))
+                        .transpose()?,
+                    daily_usd: match read("VENICE_DAILY_USD") {
+                        None => DEFAULT_VENICE_DAILY_USD,
+                        Some(raw) => match raw.parse::<f64>() {
+                            Ok(usd) if usd > 0.0 && usd.is_finite() => usd,
+                            _ => return Err(ConfigError::BadVeniceDailyUsd(raw)),
+                        },
+                    },
+                },
+            }),
+        };
         let health_port = match read("HEALTH_PORT") {
             None => DEFAULT_HEALTH_PORT,
             Some(raw) => match raw.parse::<u16>() {
@@ -162,6 +224,7 @@ impl Config {
             health_port,
             database_path,
             gemini,
+            venice,
             ytdlp: ytdlp.split_whitespace().map(str::to_owned).collect(),
             tuning_dir: read("TUNING_DIR"),
             serpapi_key: read("SERPAPI_KEY"),
@@ -195,6 +258,7 @@ mod tests {
                 token: TOKEN.into(),
                 dev_guild: Some(123),
                 gemini: None,
+                venice: None,
                 health_port: DEFAULT_HEALTH_PORT,
                 database_path: DEFAULT_DATABASE_PATH.into(),
                 ytdlp: vec!["yt-dlp".into()],
@@ -252,6 +316,7 @@ mod tests {
                 token: TOKEN.into(),
                 dev_guild: None,
                 gemini: None,
+                venice: None,
                 health_port: DEFAULT_HEALTH_PORT,
                 database_path: DEFAULT_DATABASE_PATH.into(),
                 ytdlp: vec![DEFAULT_YTDLP.into()],
@@ -321,6 +386,40 @@ mod tests {
     }
 
     #[test]
+    fn venice_is_off_without_a_key_and_has_a_budget_with_one() {
+        let read = |more: &[(&str, &str)]| {
+            let all = [&[("DISCORD_TOKEN", TOKEN)], more].concat();
+            Config::from_vars(vars(&all)).map(|config| config.venice)
+        };
+        assert_eq!(read(&[("VENICE_MODEL", "x"), ("VENICE_UNTIL", "2027-03-25")]), Ok(None));
+        let plain = read(&[("VENICE_API_KEY", "key")]).unwrap().unwrap();
+        assert_eq!(
+            (plain.model.as_str(), plain.artist.as_str()),
+            (DEFAULT_VENICE_MODEL, DEFAULT_VENICE_IMAGE_MODEL)
+        );
+        assert_eq!(
+            (plain.limits.until, plain.limits.daily_usd),
+            (None, DEFAULT_VENICE_DAILY_USD)
+        );
+        let set = [
+            ("VENICE_API_KEY", "key"),
+            ("VENICE_UNTIL", "2027-03-25"),
+            ("VENICE_DAILY_USD", "2.5"),
+        ];
+        let limits = read(&set).unwrap().unwrap().limits;
+        assert_eq!(
+            (limits.until, limits.daily_usd),
+            (Some("2027-03-25".parse().unwrap()), 2.5)
+        );
+        for bad in ["0", "-1", "lots", "inf", "NaN"] {
+            let got = read(&[("VENICE_API_KEY", "key"), ("VENICE_DAILY_USD", bad)]);
+            assert_eq!(got, Err(ConfigError::BadVeniceDailyUsd(bad.into())));
+        }
+        let got = read(&[("VENICE_API_KEY", "key"), ("VENICE_UNTIL", "March 25")]);
+        assert_eq!(got, Err(ConfigError::BadVeniceUntil("March 25".into())));
+    }
+
+    #[test]
     fn secrets_are_never_printed() {
         let config = Config {
             token: "secret-token".into(),
@@ -335,6 +434,15 @@ mod tests {
                 model: "m".into(),
                 daily_limit: None,
             }),
+            venice: Some(VeniceConfig {
+                api_key: "venice-secret".into(),
+                model: "m".into(),
+                artist: "a".into(),
+                limits: Limits {
+                    until: None,
+                    daily_usd: 1.0,
+                },
+            }),
         };
         let printed = format!("{config:?}");
         assert!(
@@ -342,6 +450,7 @@ mod tests {
             "{printed}"
         );
         assert!(!printed.contains("serpapi-secret"), "{printed}");
+        assert!(!printed.contains("venice-secret"), "{printed}");
         assert!(!ConfigError::MissingToken.to_string().contains("secret-token"));
     }
 
