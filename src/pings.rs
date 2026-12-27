@@ -1,11 +1,18 @@
 //! "@bot ping Matt, dinner's ready": the AI writes `@Matt`, and this turns it into a real ping (#79). People and other
 //! bots in the server, at most a few a message. Never @everyone, @here or a role: only the user IDs found here are
 //! allowed to ping, whatever else the text says.
+//!
+//! "@bot what's kyle's username?": she's told the names of the people a question names (#109).
 
 use poise::serenity_prelude as serenity;
 
 /// The most people one answer pings.
 const MAX_PINGS: usize = 3;
+
+/// The most people a question gets names for.
+const MAX_NAMED: usize = 5;
+/// Shorter names than this turn up in ordinary words' place too often ("7", "Hi").
+const MIN_NAME_CHARS: usize = 3;
 
 /// Added to the AI's instructions. Check a change with `real_pings` below.
 pub const INSTRUCTIONS: &str = "
@@ -36,6 +43,8 @@ pub struct Person {
     pub id: u64,
     /// What they go by: server nickname, display name, username.
     pub names: Vec<String>,
+    /// Their Discord username, one of `names`.
+    pub username: String,
     /// In this conversation, so the likelier one when two people share a name.
     pub near: bool,
     pub bot: bool,
@@ -57,6 +66,7 @@ pub fn people(ctx: &serenity::Context, guild: serenity::GuildId, messages: &[&se
             None => found.push(Person {
                 id: user.id.get(),
                 names: names.collect(),
+                username: user.name.clone(),
                 near,
                 bot: user.bot,
             }),
@@ -107,6 +117,50 @@ pub fn resolve(text: &str, people: &[Person]) -> (String, Vec<u64>) {
     (out, pinged)
 }
 
+/// The question's prompt with the names of whoever `question` names, if they're in the server. Everyone it can be: she
+/// can ask which one. It's nothing the server's members can't see themselves.
+pub fn with_names(prompt: &str, question: &str, people: &[Person]) -> String {
+    let named = people.iter().filter(|person| is_named(question, person));
+    let lines: Vec<String> = named.take(MAX_NAMED).map(about).collect();
+    if lines.is_empty() {
+        return prompt.to_owned();
+    }
+    format!(
+        "People in this server whose names are in the last message (from Discord's member list; use it only if they ask \
+         who someone is or what they're called):\n{}\n\n{prompt}",
+        lines.join("\n")
+    )
+}
+
+/// "Kyle B, also called Ky: username kyle_99".
+fn about(person: &Person) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for name in person.names.iter().map(|name| name.trim()) {
+        if name != person.username && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let called = names.join(", also called ");
+    let bot = if person.bot { " (a bot)" } else { "" };
+    let called = if called.is_empty() { &person.username } else { &called };
+    format!("- {called}{bot}: username {}", person.username)
+}
+
+/// Whether `question` has one of their names in it, or a first name, as a word of its own.
+fn is_named(question: &str, person: &Person) -> bool {
+    let firsts = person.names.iter().filter_map(|name| name.split_whitespace().next());
+    let names = person.names.iter().map(String::as_str).chain(firsts);
+    let names: Vec<&str> = names
+        .filter(|name| name.trim().chars().count() >= MIN_NAME_CHARS)
+        .collect();
+    let mut before = ' ';
+    question.char_indices().any(|(at, c)| {
+        let starts = !(before.is_alphanumeric() || before == '_');
+        before = c;
+        starts && names.iter().any(|name| starts_with(&question[at..], name).is_some())
+    })
+}
+
 /// Whose name `text` starts with, and how long it is: the longest full name, or else a first name.
 fn find(text: &str, people: &[Person]) -> Option<(u64, usize)> {
     let full = |person: &Person| person.names.iter().filter_map(|name| starts_with(text, name)).max();
@@ -154,6 +208,7 @@ mod tests {
         Person {
             id,
             names: names.iter().map(|n| (*n).to_owned()).collect(),
+            username: names.last().unwrap().to_string(),
             near,
             bot: false,
         }
@@ -220,6 +275,77 @@ mod tests {
     fn only_a_few_people_a_message() {
         let (text, pinged) = ping("@nathan @matt @nyerk! @MEE6");
         assert_eq!((text.as_str(), pinged), ("<@1> <@2> <@3> @MEE6", vec![1, 2, 3]));
+    }
+
+    #[test]
+    fn she_is_told_the_names_of_whoever_is_named() {
+        let told = |question: &str| with_names("PROMPT", question, &server());
+        let matt = "- Matt Kim: username eassun\n\nPROMPT";
+        for question in ["what's matt's username?", "who is EASSUN", "is Matt Kim on?", "(matt)"] {
+            assert!(told(question).ends_with(matt), "{question}: {}", told(question));
+        }
+        assert!(told("who's nyerk!?").contains("- nyerk!: username nyerk!"));
+        let sams = told("what's sam's username?");
+        assert!(sams.contains("- Sam: username Sam\n- Sam Two: username sam"), "{sams}");
+        for question in ["who is todd?", "a mattress", "format_matt", "hi", ""] {
+            assert_eq!(told(question), "PROMPT", "{question}");
+        }
+    }
+
+    #[test]
+    fn short_names_and_long_lists_are_left_out() {
+        let short = [person(1, &["Hi", "7"], true)];
+        assert_eq!(with_names("PROMPT", "hi, is 7 on?", &short), "PROMPT");
+        let many: Vec<Person> = (1..20).map(|id| person(id, &["Kyle"], false)).collect();
+        assert_eq!(
+            with_names("PROMPT", "kyle?", &many).matches("username Kyle").count(),
+            MAX_NAMED
+        );
+    }
+
+    #[test]
+    fn every_name_is_told_once() {
+        let mut kyle = person(1, &["Ky", "Kyle B", "Ky", "kyle_99"], true);
+        assert_eq!(about(&kyle), "- Ky, also called Kyle B: username kyle_99");
+        kyle.bot = true;
+        assert_eq!(about(&kyle), "- Ky, also called Kyle B (a bot): username kyle_99");
+    }
+
+    /// The real Venice, by hand: `cargo test real_usernames -- --ignored --nocapture`. A few cents.
+    #[tokio::test]
+    #[ignore = "asks Venice"]
+    async fn real_usernames() {
+        use crate::ai::Model;
+        use crate::config::{DEFAULT_VENICE_IMAGE_MODEL, DEFAULT_VENICE_MODEL};
+        use poise::serenity_prelude::futures::future::join_all;
+        dotenvy::dotenv().ok();
+        let key = std::env::var("VENICE_API_KEY").expect("VENICE_API_KEY in .env");
+        let venice =
+            crate::ai::venice::Venice::new(key, DEFAULT_VENICE_MODEL.into(), DEFAULT_VENICE_IMAGE_MODEL.into());
+        let system = crate::mentions::server_instructions_with(true);
+        let today = "2026-03-02".parse().unwrap();
+        let ask = async |text: &str, has: &[&str], pings: &[u64], hasnt: &str| {
+            let prompt = with_names(&format!("PacificFish says to you: {text}"), text, &server());
+            let prompt = crate::memory::with_memory(&prompt, &Default::default(), "PacificFish", today);
+            let prompt = crate::music::wish::with_queue(&prompt, None);
+            let answer = venice.generate(&system, &prompt, &[]).await.unwrap();
+            let (seen, pinged) = ping(&answer);
+            let right = has.iter().all(|word| seen.contains(word)) && pinged == pings;
+            let right = right && (hasnt.is_empty() || !seen.contains(hasnt));
+            println!("\n{} {text}\n{seen}", if right { "ok   " } else { "WRONG" });
+            right
+        };
+        let right = join_all([
+            ask("what's matt's username?", &["eassun"], &[], ""),
+            ask("who is eassun?", &["Matt"], &[], ""),
+            ask("what's sam's username?", &["Sam Two"], &[], ""),
+            ask("what's todd's username?", &[], &[], "eassun"),
+            ask("ping matt and tell him dinner's ready", &[], &[2], ""),
+            ask("what do you think of matt?", &[], &[], "eassun"),
+            ask("draw matt as a wizard", &["DRAW:"], &[], "eassun"),
+        ])
+        .await;
+        assert!(right.iter().all(|right| *right));
     }
 
     /// The real Gemini, by hand: `cargo test real_pings -- --ignored --nocapture`.
