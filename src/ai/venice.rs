@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use tokio::sync::OnceCell;
 
 use super::{AiError, Model, Picture};
+use crate::draw::{self, Drawing};
 
 const BASE_URL: &str = "https://api.venice.ai/api/v1";
 /// Thinking counts against this too.
@@ -21,6 +22,10 @@ const PATIENCE: Duration = Duration::from_secs(25);
 const SEARCH_USD: f64 = 0.01;
 /// The longest search Venice takes, in characters.
 const MAX_QUERY_CHARS: usize = 400;
+/// Drawing takes longer than talking: up to 26 s when tried (Dec 27).
+const DRAWING_PATIENCE: Duration = Duration::from_secs(60);
+/// What a drawing is counted as when its price couldn't be read.
+const UNKNOWN_DRAWING_USD: f64 = 0.25;
 /// How many pages a search asks for.
 const MAX_FOUND: u32 = 5;
 
@@ -76,6 +81,15 @@ fn about(list: &Value, model: &str) -> Option<About> {
     })
 }
 
+/// What one picture costs, in dollars, from the list of image models: at 1K, or the lowest size there is.
+fn drawing_price(list: &Value, model: &str) -> Option<f64> {
+    let found = list["data"].as_array()?.iter().find(|m| m["id"] == model)?;
+    let pricing = &found["model_spec"]["pricing"];
+    let sizes = &pricing["resolutions"];
+    let usd = |price: &Value| price["usd"].as_f64();
+    usd(&pricing["generation"]).or(usd(&sizes["1K"])).or(usd(&sizes["2K"]))
+}
+
 /// What a reply cost, in dollars, from the tokens it says it used.
 fn cost(reply: &Value, prices: Prices) -> f64 {
     let usage = &reply["usage"];
@@ -114,6 +128,11 @@ fn request_body(model: &str, effort: Option<&str>, system: &str, prompt: &str, p
     body
 }
 
+/// `safe_mode` is always on: Venice blurs adult pictures, and those aren't posted.
+fn drawing_body(artist: &str, what: &str) -> Value {
+    json!({ "model": artist, "prompt": what, "safe_mode": true, "return_binary": true, "format": "webp" })
+}
+
 fn parse_reply(reply: &Value) -> Result<String, AiError> {
     let choice = &reply["choices"][0];
     let text = choice["message"]["content"].as_str().unwrap_or_default().trim();
@@ -145,6 +164,20 @@ fn reason(body: &str) -> String {
     crate::mentions::shorten(why, 200)
 }
 
+/// The picture in a reply, unless Venice blurred it or flagged it. `header`: the reply's headers by name.
+fn read_drawing(header: impl Fn(&str) -> Option<String>, data: Vec<u8>) -> Result<Drawing, AiError> {
+    for flag in ["x-venice-is-blurred", "x-venice-is-content-violation"] {
+        if header(flag).is_some_and(|value| value != "false") {
+            return Err(AiError::Blocked(format!("the picture: {flag}")));
+        }
+    }
+    let mime = header("content-type").unwrap_or_default();
+    match draw::file_name(&mime) {
+        Some(name) if !data.is_empty() => Ok(Drawing { data, name }),
+        _ => Err(AiError::Failed(format!("not a picture: {mime}"))),
+    }
+}
+
 /// A page a search found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
@@ -173,13 +206,16 @@ pub struct Venice {
     /// In a header, never in a link, so it can't leak into an error message.
     api_key: String,
     model: String,
+    /// The one that draws.
+    artist: String,
     about: OnceCell<About>,
+    drawing_usd: OnceCell<f64>,
     /// What was spent since it was last asked, in dollars.
     bill: Mutex<f64>,
 }
 
 impl Venice {
-    pub fn new(api_key: String, model: String) -> Self {
+    pub fn new(api_key: String, model: String, artist: String) -> Self {
         let http = reqwest::Client::builder()
             .timeout(PATIENCE)
             .build()
@@ -188,7 +224,9 @@ impl Venice {
             http,
             api_key,
             model,
+            artist,
             about: OnceCell::new(),
+            drawing_usd: OnceCell::new(),
             bill: Mutex::default(),
         }
     }
@@ -196,12 +234,7 @@ impl Venice {
     /// Prices and thinking, read from the list once. If that fails it's tried again with the next question.
     async fn about(&self) -> About {
         let read = async || -> Result<About, String> {
-            let asked = self
-                .http
-                .get(format!("{BASE_URL}/models"))
-                .timeout(Duration::from_secs(5));
-            let failed = |e: reqwest::Error| e.without_url().to_string();
-            let list: Value = asked.send().await.map_err(failed)?.json().await.map_err(failed)?;
+            let list = self.list("text").await?;
             about(&list, &self.model).ok_or_else(|| format!("{} isn't on the list", self.model))
         };
         match self.about.get_or_try_init(read).await {
@@ -211,6 +244,52 @@ impl Venice {
                 About::UNKNOWN
             }
         }
+    }
+
+    /// Venice's public list of one type of model.
+    async fn list(&self, kind: &str) -> Result<Value, String> {
+        let link = format!("{BASE_URL}/models?type={kind}");
+        let failed = |e: reqwest::Error| e.without_url().to_string();
+        let asked = self.http.get(link).timeout(Duration::from_secs(5)).send();
+        asked.await.map_err(failed)?.json().await.map_err(failed)
+    }
+
+    async fn drawing_usd(&self) -> f64 {
+        let read = async || -> Result<f64, String> {
+            let list = self.list("image").await?;
+            drawing_price(&list, &self.artist).ok_or_else(|| format!("{} isn't on the list", self.artist))
+        };
+        match self.drawing_usd.get_or_try_init(read).await {
+            Ok(usd) => *usd,
+            Err(why) => {
+                eprintln!("AI: couldn't read the price of a drawing: {why}");
+                UNKNOWN_DRAWING_USD
+            }
+        }
+    }
+
+    /// Draws a picture. One that Venice blurs or flags is `Blocked`, and never returned.
+    pub async fn draw(&self, what: &str) -> Result<Drawing, AiError> {
+        let unreachable = |e: reqwest::Error| AiError::Unreachable(e.without_url().to_string());
+        let usd = self.drawing_usd().await;
+        let request = self
+            .http
+            .post(format!("{BASE_URL}/image/generate"))
+            .bearer_auth(&self.api_key);
+        let request = request
+            .timeout(DRAWING_PATIENCE)
+            .json(&drawing_body(&self.artist, what));
+        let response = request.send().await.map_err(unreachable)?;
+        let status = response.status().as_u16();
+        if status != 200 {
+            let body = response.text().await.map_err(unreachable)?;
+            eprintln!("AI: Venice refused to draw with HTTP {status}: {}", reason(&body));
+            return Err(classify_error(status, &body));
+        }
+        self.charge(usd);
+        let headers = response.headers().clone();
+        let data = response.bytes().await.map_err(unreachable)?.to_vec();
+        read_drawing(|name| Some(headers.get(name)?.to_str().ok()?.to_owned()), data)
     }
 
     fn charge(&self, usd: f64) {
@@ -341,6 +420,39 @@ mod tests {
             classify_error(400, r#"{"error":{"message":"too long"}}"#),
             failed("HTTP 400: too long")
         );
+    }
+
+    #[test]
+    fn a_drawing_is_priced_from_the_list() {
+        let list = json!({ "data": [
+            { "id": "flat", "model_spec": { "pricing": { "generation": { "usd": 0.01 } } } },
+            { "id": "sized", "model_spec": { "pricing": { "resolutions": { "1K": { "usd": 0.03 }, "2K": { "usd": 0.06 } } } } },
+        ] });
+        assert_eq!(drawing_price(&list, "flat"), Some(0.01));
+        assert_eq!(drawing_price(&list, "sized"), Some(0.03));
+        assert_eq!(drawing_price(&list, "gone"), None);
+    }
+
+    #[test]
+    fn a_blurred_or_flagged_picture_is_never_shown() {
+        assert_eq!(drawing_body("m", "a frog")["safe_mode"], true);
+        let read = |flags: &[(&str, &str)]| {
+            let header = |name: &str| flags.iter().find(|(n, _)| *n == name).map(|(_, v)| (*v).to_owned());
+            read_drawing(header, vec![1])
+        };
+        let fine = ("x-venice-is-blurred", "false");
+        let webp = ("content-type", "image/webp");
+        assert_eq!(read(&[fine, webp]).unwrap().name, "drawing.webp");
+        for flag in ["x-venice-is-blurred", "x-venice-is-content-violation"] {
+            assert!(
+                matches!(read(&[(flag, "true"), webp]), Err(AiError::Blocked(_))),
+                "{flag}"
+            );
+        }
+        assert!(matches!(
+            read(&[("content-type", "application/json")]),
+            Err(AiError::Failed(_))
+        ));
     }
 
     #[test]

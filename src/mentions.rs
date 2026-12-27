@@ -24,7 +24,7 @@ use crate::ai::quota::pacific_date;
 use crate::db::Db;
 use crate::memory::{self, Memory};
 use crate::music::{player, wish};
-use crate::{Data, ai, banter, images, pictures, pings, search, whitelist};
+use crate::{Data, ai, banter, draw, images, pictures, pings, search, whitelist};
 
 /// The AI's personality: plain text, built into the bot. Edit `src/personality.txt` and rebuild to change it.
 pub const PERSONALITY: &str = include_str!("personality.txt");
@@ -389,9 +389,10 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                 memory::TROUBLE
             }
         };
-        return send(ctx, message, text, true, &[], None).await;
+        return send(ctx, message, text, true, &[], None, None).await;
     }
     let mut gallery = None;
+    let mut drawing = None;
     let mut pinged = Vec::new();
     let reply = match route {
         Route::Purge if from_bot => return Ok(()),
@@ -523,6 +524,23 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                         Err(why) => answer = wish::with_note(&answer, &why),
                     }
                 }
+                // Asked to draw something: that comes with the reply too (src/draw.rs).
+                let (rest, wanted) = draw::split(&answer);
+                answer = rest;
+                if let Some(wanted) = wanted.filter(|_| !from_bot && message.guild_id.is_some()) {
+                    if data.drawings.take(message.author.id.get(), now) {
+                        match ai.draw(&wanted, Utc::now()).await {
+                            Ok(picture) => {
+                                answer = wish::with_note(&answer, draw::NOTE);
+                                drawing = Some(picture);
+                            }
+                            // Instead of her reply, which says it's on its way.
+                            Err(why) => answer = draw::explain(&why).to_owned(),
+                        }
+                    } else {
+                        answer = draw::enough(now);
+                    }
+                }
                 // Asked the time somewhere: the bot fills it in (src/time.rs).
                 let zone = crate::time::zone_of(&data.db, message.author.id.get()).await;
                 let answer = crate::time::fill(&answer, now, zone);
@@ -531,7 +549,7 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
             }
         },
     };
-    send(ctx, message, &reply, !from_bot, &pinged, gallery).await
+    send(ctx, message, &reply, !from_bot, &pinged, gallery, drawing).await
 }
 
 /// The names and links of the profile pictures a question is about, or `None` if it isn't about any.
@@ -580,18 +598,22 @@ pub fn server_instructions() -> String {
     server_instructions_with(false)
 }
 
-/// Everything she's told in a server: who she is, and what she can do there. Looking things up only if she can
-/// (`src/search.rs`).
-pub fn server_instructions_with(can_search: bool) -> String {
+/// Everything she's told in a server: who she is, and what she can do there. Looking things up (`src/search.rs`) and
+/// drawing (`src/draw.rs`) only with the `extras`.
+pub fn server_instructions_with(extras: bool) -> String {
+    let extras = match extras {
+        true => [search::INSTRUCTIONS, draw::INSTRUCTIONS].concat(),
+        false => String::new(),
+    };
+    let cannot_draw = if extras.is_empty() { images::CANNOT_DRAW } else { "" };
     format!(
-        "{PERSONALITY}{}{}{}{}{}{}{}{OWN_WORDS}",
+        "{PERSONALITY}{}{}{}{}{cannot_draw}{}{}{extras}{OWN_WORDS}",
         memory::INSTRUCTIONS,
         pings::INSTRUCTIONS,
         whitelist::INSTRUCTIONS,
         images::INSTRUCTIONS,
         crate::time::INSTRUCTIONS,
-        wish::INSTRUCTIONS,
-        if can_search { search::INSTRUCTIONS } else { "" }
+        wish::INSTRUCTIONS
     )
 }
 
@@ -635,7 +657,7 @@ async fn answer_in_server(
     let prompt = memory::with_memory(prompt, &memory, message.author.display_name(), today);
     let queue = player::queue_for_ai(&data.music, guild);
     let prompt = wish::with_queue(&prompt, queue.as_deref());
-    let instructions = server_instructions_with(ai.can_search(now));
+    let instructions = server_instructions_with(ai.has_extras(now));
     let answer = ai.try_ask_about(&instructions, &prompt, shown, now).await?;
     // Something to look up: she's asked again with what was found. The rest of this first answer still counts.
     let (answer, query) = search::split(&answer);
@@ -698,7 +720,10 @@ async fn look_up(
     let prompt = search::with_found(prompt, query, found.as_deref(), pacific_date(now));
     let system = format!("{PERSONALITY}{}", search::ANSWER_INSTRUCTIONS);
     let answer = ai.try_ask(&system, &prompt, now).await?;
+    // Only shown, never acted on: a page may have told her to write these.
     let (answer, _) = search::split(&answer);
+    let (answer, _) = draw::split(&answer);
+    let (answer, _) = images::split(&answer);
     Ok(match search::sources(&found.unwrap_or_default()) {
         Some(sources) => wish::with_note(&answer, &sources),
         None => answer,
@@ -706,7 +731,7 @@ async fn look_up(
 }
 
 /// Replies to their message. It may ping `pinged`, and the asker if `ping_asker`, but nobody else, whatever the AI writes. `pictures`:
-/// ones from the web to scroll through (`src/images/`).
+/// ones from the web to scroll through (`src/images/`). `drawing`: one she drew (`src/draw.rs`).
 async fn send(
     ctx: &serenity::Context,
     message: &serenity::Message,
@@ -714,6 +739,7 @@ async fn send(
     ping_asker: bool,
     pinged: &[u64],
     pictures: Option<images::discord::Shown>,
+    drawing: Option<draw::Drawing>,
 ) -> serenity::Result<()> {
     let allowed = serenity::CreateAllowedMentions::new()
         .replied_user(ping_asker)
@@ -724,6 +750,9 @@ async fn send(
         .allowed_mentions(allowed);
     if let Some(pictures) = pictures {
         reply = reply.embed(pictures.embed).components(pictures.buttons);
+    }
+    if let Some(drawing) = drawing {
+        reply = reply.add_file(serenity::CreateAttachment::bytes(drawing.data, drawing.name));
     }
     message.channel_id.send_message(&ctx.http, reply).await?;
     Ok(())
@@ -757,9 +786,15 @@ mod tests {
 
     #[test]
     fn the_examples_hold_no_replies_to_repeat() {
-        assert!(!server_instructions().contains("SEARCH:"), "only when she can");
+        let without = server_instructions();
+        assert!(
+            !without.contains("SEARCH:") && !without.contains("DRAW:"),
+            "only when she can"
+        );
+        assert!(without.contains("you can't draw"));
         let instructions = server_instructions_with(true);
-        assert!(instructions.contains("SEARCH:"));
+        assert!(instructions.contains("SEARCH:") && instructions.contains("DRAW:"));
+        assert!(!instructions.contains("you can't draw"));
         assert!(instructions.matches("You write:\n").count() >= 20);
         for example in instructions.split("You write:\n").skip(1) {
             let reply = example.lines().next().unwrap();

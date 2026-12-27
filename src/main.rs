@@ -5,6 +5,7 @@ mod banter;
 mod commands;
 mod config;
 mod db;
+mod draw;
 mod embeds;
 mod health;
 mod images;
@@ -52,6 +53,8 @@ pub struct Data {
     pub music: Arc<music::player::Music>,
     /// Pictures from the web (`src/images/`).
     pub images: images::Images,
+    /// How many pictures each person had drawn today.
+    pub drawings: draw::Allowance,
 }
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Context<'a> = poise::Context<'a, Data, Error>;
@@ -88,8 +91,11 @@ async fn main() {
     if let Some(venice) = config.venice {
         match ai.take() {
             Some(gemini) => {
-                println!("Venice is asked first: {}, {:?}.", venice.model, venice.limits);
-                let model = Venice::new(venice.api_key, venice.model);
+                println!(
+                    "Venice is asked first: {}, {:?}. {} draws.",
+                    venice.model, venice.limits, venice.artist
+                );
+                let model = Venice::new(venice.api_key, venice.model, venice.artist);
                 ai = Some(gemini.with_trial(Trial::new(model, venice.limits)));
             }
             None => println!("VENICE_API_KEY needs a GEMINI_API_KEY too, to fall back on: not used."),
@@ -162,6 +168,7 @@ async fn main() {
                     exchanges: Default::default(),
                     music,
                     images: images::Images::new(config.serpapi_key),
+                    drawings: Default::default(),
                 })
             })
         })

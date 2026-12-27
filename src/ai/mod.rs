@@ -16,6 +16,7 @@ use chrono::{DateTime, Utc};
 use self::quota::{Quota, next_reset};
 use self::trial::Trial;
 use self::venice::{Found, Venice};
+use crate::draw::Drawing;
 
 /// Why a model gave no answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,8 +89,17 @@ impl<M: Model> Ai<M> {
     pub async fn search(&self, query: &str, now: DateTime<Utc>) -> Option<Vec<Found>> {
         let trial = self.trial.as_ref().filter(|trial| trial.is_open(now))?;
         let found = trial.model.search(query).await;
-        trial.settle(found.as_ref().err(), now);
+        trial.settle_extra(found.as_ref().err(), now);
         found.ok()
+    }
+
+    /// Draws a picture, or says why not.
+    pub async fn draw(&self, what: &str, now: DateTime<Utc>) -> Result<Drawing, AiError> {
+        let trial = self.trial.as_ref().filter(|trial| trial.is_open(now));
+        let trial = trial.ok_or(AiError::OutOfUsageToday)?;
+        let drawing = trial.model.draw(what).await;
+        trial.settle_extra(drawing.as_ref().err(), now);
+        drawing
     }
 }
 
@@ -103,8 +113,8 @@ impl<M: Model, V: Model> Ai<M, V> {
         }
     }
 
-    /// Whether she can look things up now.
-    pub fn can_search(&self, now: DateTime<Utc>) -> bool {
+    /// Whether she can look things up and draw now.
+    pub fn has_extras(&self, now: DateTime<Utc>) -> bool {
         self.trial.as_ref().is_some_and(|trial| trial.is_open(now))
     }
 
@@ -380,11 +390,11 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(ai.ask("", "?", utc(NOW)).await, "Venice");
         }
-        assert!(ai.can_search(utc(NOW)));
+        assert!(ai.has_extras(utc(NOW)));
         // Its last day has passed: Gemini, with its whole quota left.
         let after = utc("2027-03-25T00:00:00Z");
         assert_eq!(ai.ask("", "?", after).await, "Gemini");
-        assert!(!ai.can_search(after));
+        assert!(!ai.has_extras(after));
     }
 
     #[tokio::test]
@@ -406,7 +416,7 @@ mod tests {
 
     #[test]
     fn without_a_model_on_trial_she_cannot_search() {
-        assert!(!Ai::new(Echo, None).can_search(utc(NOW)));
+        assert!(!Ai::new(Echo, None).has_extras(utc(NOW)));
     }
 
     #[test]

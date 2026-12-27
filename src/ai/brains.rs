@@ -125,10 +125,10 @@ async fn real_brains() {
     dotenvy::dotenv().ok();
     let key = std::env::var("VENICE_API_KEY").expect("VENICE_API_KEY in .env");
     let picked = std::env::var("BRAINS").unwrap_or_else(|_| BRAINS.to_owned());
-    let web = Venice::new(key.clone(), String::new());
+    let web = Venice::new(key.clone(), String::new(), String::new());
     let names: Vec<&str> = picked.split(',').map(str::trim).collect();
     let asked = names.iter().map(async |name| {
-        let (answers, bill) = answers(&Venice::new(key.clone(), (*name).to_owned()), &web).await;
+        let (answers, bill) = answers(&Venice::new(key.clone(), (*name).to_owned(), String::new()), &web).await;
         ((*name).to_owned(), answers, bill)
     });
     let today = async {
@@ -188,11 +188,15 @@ async fn real_wrong_key() {
         until: None,
         daily_usd: 1.0,
     };
-    let model = Venice::new("wrong".into(), crate::config::DEFAULT_VENICE_MODEL.into());
+    let model = Venice::new(
+        "wrong".into(),
+        crate::config::DEFAULT_VENICE_MODEL.into(),
+        String::new(),
+    );
     assert_eq!(model.generate("", "hi", &[]).await, Err(AiError::KeyRejected));
     let ai = Ai::new(Fallback, None).with_trial(super::trial::Trial::new(model, limits));
     let now = Utc::now();
-    assert!(ai.can_search(now));
+    assert!(ai.has_extras(now));
     assert_eq!(ai.ask("", "hi", now).await, "the fallback");
-    assert!(!ai.can_search(now), "resting for an hour");
+    assert!(!ai.has_extras(now), "resting for an hour");
 }

@@ -32,7 +32,7 @@ settles something below. How we work: `docs/WORKFLOW.md`. Older tasks and log: `
 ## Log (newest first, last 10; only what the other side needs to know)
 
 - **Dec 26 (#104) [Nathan's Claude]:** for about 90 days a model on Venice answers first and she can look things up, when
-  there's a `VENICE_API_KEY`. Otherwise, and whenever Venice fails, it's Gemini as before.
+  there's a `VENICE_API_KEY`; she draws too (#106). Otherwise, and whenever Venice fails, it's Gemini as before.
 
 - **Dec 22 (#96) [Nathan's Claude]:** a purge leaves forwards and polls where they are, and stops when a file can't be
   downloaded: both were deleted without a copy. serenity's `CreateAttachment::url` takes an error page for the file, and its

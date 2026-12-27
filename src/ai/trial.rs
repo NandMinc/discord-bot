@@ -83,6 +83,16 @@ impl<V: Model> Trial<V> {
         }
     }
 
+    /// The same after a search or a drawing. Trouble with those says nothing about its answers, unless it's the key or
+    /// the allowance.
+    pub fn settle_extra(&self, error: Option<&AiError>, now: DateTime<Utc>) {
+        if let Some(error) = error {
+            eprintln!("AI: a search or drawing by Venice went wrong: {error:?}");
+        }
+        let all = |e: &&AiError| matches!(e, AiError::KeyRejected | AiError::OutOfUsageToday);
+        self.settle(error.filter(all), now);
+    }
+
     /// Its answer, or `None` when it's Gemini's turn.
     pub async fn ask(&self, system: &str, prompt: &str, pictures: &[Picture], now: DateTime<Utc>) -> Option<String> {
         if !self.is_open(now) {
@@ -157,6 +167,20 @@ mod tests {
             assert!(!trial.is_open("2027-01-05T20:59:59Z".parse().unwrap()));
             assert!(trial.is_open("2027-01-05T21:00:00Z".parse().unwrap()));
         }
+    }
+
+    #[test]
+    fn a_failed_drawing_costs_but_does_not_stop_her_talking() {
+        let now = "2027-01-05T20:00:00Z".parse().unwrap();
+        let trial = trial(Ok("Hi!"), None);
+        trial.settle_extra(Some(&AiError::Overloaded), now);
+        assert!(trial.is_open(now));
+        trial.settle_extra(None, now);
+        trial.settle_extra(None, now);
+        assert!(!trial.is_open(now), "3 x 40 cents is over the dollar");
+        let trial = self::trial(Ok("Hi!"), None);
+        trial.settle_extra(Some(&AiError::KeyRejected), now);
+        assert!(!trial.is_open(now));
     }
 
     #[tokio::test]

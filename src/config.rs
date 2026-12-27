@@ -17,6 +17,8 @@ pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
 
 /// The model on Venice unless `VENICE_MODEL` says otherwise.
 pub const DEFAULT_VENICE_MODEL: &str = "claude-sonnet-5-6";
+/// The model that draws unless `VENICE_IMAGE_MODEL` says otherwise.
+pub const DEFAULT_VENICE_IMAGE_MODEL: &str = "muse-image-2";
 /// What the bot spends on Venice in a day at most unless `VENICE_DAILY_USD` says otherwise.
 pub const DEFAULT_VENICE_DAILY_USD: f64 = 5.0;
 
@@ -68,6 +70,8 @@ pub struct VeniceConfig {
     pub api_key: String,
     /// `VENICE_MODEL`, or [`DEFAULT_VENICE_MODEL`].
     pub model: String,
+    /// `VENICE_IMAGE_MODEL`, or [`DEFAULT_VENICE_IMAGE_MODEL`].
+    pub artist: String,
     /// `VENICE_UNTIL` (the first day without it) and `VENICE_DAILY_USD`.
     pub limits: Limits,
 }
@@ -142,6 +146,7 @@ impl fmt::Debug for VeniceConfig {
         f.debug_struct("VeniceConfig")
             .field("api_key", &"<redacted>")
             .field("model", &self.model)
+            .field("artist", &self.artist)
             .field("limits", &self.limits)
             .finish()
     }
@@ -189,6 +194,7 @@ impl Config {
             Some(api_key) => Some(VeniceConfig {
                 api_key,
                 model: read("VENICE_MODEL").unwrap_or_else(|| DEFAULT_VENICE_MODEL.to_owned()),
+                artist: read("VENICE_IMAGE_MODEL").unwrap_or_else(|| DEFAULT_VENICE_IMAGE_MODEL.to_owned()),
                 limits: Limits {
                     until: read("VENICE_UNTIL")
                         .map(|raw| raw.parse().map_err(|_| ConfigError::BadVeniceUntil(raw)))
@@ -387,7 +393,10 @@ mod tests {
         };
         assert_eq!(read(&[("VENICE_MODEL", "x"), ("VENICE_UNTIL", "2027-03-25")]), Ok(None));
         let plain = read(&[("VENICE_API_KEY", "key")]).unwrap().unwrap();
-        assert_eq!(plain.model, DEFAULT_VENICE_MODEL);
+        assert_eq!(
+            (plain.model.as_str(), plain.artist.as_str()),
+            (DEFAULT_VENICE_MODEL, DEFAULT_VENICE_IMAGE_MODEL)
+        );
         assert_eq!(
             (plain.limits.until, plain.limits.daily_usd),
             (None, DEFAULT_VENICE_DAILY_USD)
@@ -428,6 +437,7 @@ mod tests {
             venice: Some(VeniceConfig {
                 api_key: "venice-secret".into(),
                 model: "m".into(),
+                artist: "a".into(),
                 limits: Limits {
                     until: None,
                     daily_usd: 1.0,
