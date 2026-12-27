@@ -498,6 +498,8 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                             [message].into_iter().chain(replied).chain(&messages).collect();
                         let people = pings::people(ctx, guild, &near);
                         let bots: Vec<u64> = people.iter().filter(|p| p.bot).map(|p| p.id).collect();
+                        // "What's kyle's username?": only the bot can see the member list.
+                        let prompt = pings::with_names(&prompt, &question, &people);
                         let asked = Asked {
                             question: &question,
                             prompt: &prompt,

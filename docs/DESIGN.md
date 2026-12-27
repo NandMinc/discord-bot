@@ -341,7 +341,10 @@ through up to 20. Matt's idea (Dec 21): free, and no card needed to sign up.
   her costs 10 Gemini requests.
 - A bot gets only talk: no music, whitelist, memory or purge. When the AI can't answer, she's silent. Webhooks are never
   answered: purge posts its copies through one.
-- Checking a change: `cargo test real_pings -- --ignored --nocapture`, or `real_banter` for two of her talking.
+- **Names (#109):** "what's kyle's username?". She never sees the member list, so when a question names people in the
+  server, the bot adds their nickname, display name and username to that question: 5 people at most, names of 3 letters or
+  more, everyone who shares the name. Nothing is saved, and members can see it all themselves.
+- Checking a change: `cargo test real_pings -- --ignored --nocapture`, `real_usernames`, or `real_banter` for two of her talking.
 
 ## Memory (#71)
 
