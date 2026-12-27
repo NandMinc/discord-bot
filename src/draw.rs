@@ -16,9 +16,9 @@ const DRAW: &str = "DRAW:";
 const EDIT: &str = "EDIT:";
 /// A longer description than this is cut.
 const MAX_PROMPT_CHARS: usize = 1000;
-/// How many pictures one person gets in a (UTC) day, and everyone together: so five people can use them all up.
-pub const A_DAY: u32 = 10;
-pub const A_DAY_FOR_ALL: u32 = 50;
+/// How many pictures one person gets in a (UTC) day, and everyone together: a few people can use them all up.
+pub const A_DAY: u32 = 15;
+pub const A_DAY_FOR_ALL: u32 = 100;
 
 /// Added to the AI's instructions while she can draw.
 pub const INSTRUCTIONS: &str = "
@@ -228,7 +228,12 @@ mod tests {
             }
             assert_eq!(allowance.take(person, evening), Err(UsedUp::Theirs));
         }
+        // The last one gets what's left.
+        for _ in 0..A_DAY_FOR_ALL % A_DAY {
+            assert_eq!(allowance.take(people + 1, evening), Ok(()));
+        }
         assert_eq!(allowance.take(people + 1, evening), Err(UsedUp::Everyones));
+        assert_eq!(allowance.take(people + 2, evening), Err(UsedUp::Everyones));
         assert_eq!(allowance.take(1, at("2027-01-06T00:00:00Z")), Ok(()));
         let midnight = at("2027-01-06T00:00:00Z").timestamp();
         for (whose, count) in [(UsedUp::Theirs, A_DAY), (UsedUp::Everyones, A_DAY_FOR_ALL)] {
