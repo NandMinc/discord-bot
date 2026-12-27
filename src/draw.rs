@@ -16,8 +16,6 @@ const MARK: &str = "DRAW:";
 const MAX_PROMPT_CHARS: usize = 1000;
 /// How many pictures one person gets in a day (UTC, like the budget).
 pub const A_DAY: u32 = 5;
-/// The small print under every one.
-pub const NOTE: &str = "Made with AI";
 
 /// Added to the AI's instructions while she can draw.
 pub const INSTRUCTIONS: &str = "

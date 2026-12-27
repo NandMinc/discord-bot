@@ -190,7 +190,7 @@ answers instead of Gemini, for everything that asks the AI, and she can look thi
   about it while Venice may be asked. The second answer is only shown, never acted on (no music, memory, pings): a web page
   could hold instructions. That second question leaves out her notes about the person.
 - **Drawing** (#106, `src/draw.rs`): "@bot draw me a ghost running a tea shop", in a server. A hidden `DRAW:` line says
-  what; the picture comes with her reply, marked "Made with AI". 5 a person a UTC day (in memory), and each counts against
+  what; the picture comes with her reply, without a label (Nathan, Dec 27). 5 a person a UTC day (in memory), and each counts against
   the budget. `VENICE_IMAGE_MODEL`, default `muse-image-2`: 2 cents, about 10 s; Nathan and friends picked it on Dec 27 from
   six models' drawings, without the names. Without Venice she says she can't draw and offers to look for a picture.
 - **Kept out of drawings:** anything sexual or gory, and real people, the server's members included. She's told to turn
