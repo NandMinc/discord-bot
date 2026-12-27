@@ -133,13 +133,16 @@ fn classify_error(status: u16, body: &str) -> AiError {
         401 | 403 => AiError::KeyRejected,
         429 => AiError::Busy,
         408 | 500..=599 => AiError::Overloaded,
-        _ => {
-            let body: Value = serde_json::from_str(body).unwrap_or_default();
-            let error = &body["error"];
-            let why = error.as_str().or(error["message"].as_str()).unwrap_or_default();
-            AiError::Failed(format!("HTTP {status}: {}", crate::mentions::shorten(why, 200)))
-        }
+        _ => AiError::Failed(format!("HTTP {status}: {}", reason(body))),
     }
+}
+
+/// What Venice says went wrong.
+fn reason(body: &str) -> String {
+    let body: Value = serde_json::from_str(body).unwrap_or_default();
+    let error = &body["error"];
+    let why = error.as_str().or(error["message"].as_str()).unwrap_or_default();
+    crate::mentions::shorten(why, 200)
 }
 
 /// A page a search found.
@@ -221,7 +224,12 @@ impl Venice {
         let status = response.status().as_u16();
         let body = response.text().await.map_err(unreachable)?;
         if status != 200 {
-            return Err(classify_error(status, &body));
+            let error = classify_error(status, &body);
+            // `Failed` says it itself. A wrong key and an inactive account are both a 401: only this tells them apart.
+            if !matches!(error, AiError::Failed(_)) {
+                eprintln!("AI: Venice refused with HTTP {status}: {}", reason(&body));
+            }
+            return Err(error);
         }
         serde_json::from_str(&body).map_err(|e| AiError::Failed(format!("unreadable reply: {e}")))
     }
