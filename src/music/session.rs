@@ -30,6 +30,8 @@ pub struct Session {
     pub at: u64,
     pub paused: bool,
     pub duck: bool,
+    /// The first song starts again when it ends.
+    pub looping: bool,
     pub sound: Preset,
     /// Whom it followed (`/listen`): their ID and name.
     pub follow: Option<(u64, String)>,
@@ -45,7 +47,7 @@ impl Session {
         let songs: Vec<Value> = self.songs.iter().map(song_to_json).collect();
         json!({
             "voice": self.voice, "text": self.text, "songs": songs, "at": self.at, "paused": self.paused, "duck": self.duck,
-            "follow": self.follow, "sound": self.sound.name(),
+            "looping": self.looping, "follow": self.follow, "sound": self.sound.name(),
         })
         .to_string()
     }
@@ -60,6 +62,7 @@ impl Session {
             at: json["at"].as_u64().unwrap_or(0),
             paused: json["paused"] == true,
             duck: json["duck"] == true,
+            looping: json["looping"] == true,
             sound: json["sound"].as_str().and_then(Preset::from_name).unwrap_or_default(),
             follow: follow[0]
                 .as_u64()
@@ -146,6 +149,7 @@ mod tests {
             at: 4321,
             paused: true,
             duck: true,
+            looping: true,
             sound: Preset::Phonk,
             follow: Some((7, "Friend".into())),
         }

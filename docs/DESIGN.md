@@ -544,6 +544,9 @@ the voice channel of whoever asked and plays it there. Decided with Nathan (Dec 
 - **The player message** names the song and the next one, with ⏮ ⏯ ⏭ buttons for anyone in the call. Each new song
   posts it again at the bottom of the chat and removes the old one; it goes away when the bot leaves. ⏮ goes back one
   song (the first starts over), through the last 50. The last 5 songs stay fetched, so going back is instant.
+- **Loop** (off by default; #113): a button on the player starts the song again each time it ends, keeping the same player
+  message. It's about that one song, so going to another (⏭, ⏮, a new queue, a failure, `/listen`) switches it off. It's
+  saved for a restart.
 - **The chat stays tidy:** a new reply removes the one before; a new song's player removes the old player and the
   replies. "Couldn't play" stays until the next reply. Leaving the call or restarting removes them all, so their IDs are
   in the database (`music_messages`). Only the bot's own music messages are ever deleted.
