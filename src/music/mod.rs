@@ -371,6 +371,10 @@ pub struct Queue {
     waiting: VecDeque<Song>,
     /// Already played, the latest last.
     past: VecDeque<Song>,
+    /// The song that's playing starts again when it ends. Off again once another song's turn comes.
+    looping: bool,
+    /// The last turn ended with its song about to start again.
+    again: bool,
 }
 
 impl Queue {
@@ -405,6 +409,20 @@ impl Queue {
         self.now.as_ref().is_some_and(|(t, _)| *t == ticket)
     }
 
+    pub fn looping(&self) -> bool {
+        self.looping
+    }
+
+    /// Whether this turn is the same song once more, because it loops.
+    pub fn is_again(&self) -> bool {
+        self.again
+    }
+
+    /// Loops the song that's playing, or stops looping it; `None` switches. Nothing to loop: it stays off.
+    pub fn set_looping(&mut self, on: Option<bool>) {
+        self.looping = self.now.is_some() && on.unwrap_or(!self.looping);
+    }
+
     fn remember(&mut self, song: Song) {
         self.past.push_back(song);
         if self.past.len() > MAX_PAST {
@@ -412,15 +430,22 @@ impl Queue {
         }
     }
 
-    /// Ends this turn. `false` when it was already over. A song that `failed` isn't one to go back to.
+    /// Ends this turn. `false` when it was already over. A looping song is next again. A song that `failed` isn't one
+    /// to go back to, or to loop.
     pub fn finish(&mut self, ticket: Ticket, failed: bool) -> bool {
         if !self.is_current(ticket) {
             return false;
         }
+        self.looping &= !failed;
+        self.again = self.looping;
         if let Some((_, song)) = self.now.take()
             && !failed
         {
-            self.remember(song);
+            if self.looping {
+                self.waiting.push_front(song);
+            } else {
+                self.remember(song);
+            }
         }
         true
     }
@@ -428,6 +453,7 @@ impl Queue {
     /// Ends whatever is playing and returns it.
     pub fn skip(&mut self) -> Option<Song> {
         let (_, song) = self.now.take()?;
+        (self.looping, self.again) = (false, false);
         self.remember(song.clone());
         Some(song)
     }
@@ -438,6 +464,8 @@ impl Queue {
         let now = self.now.take().map(|(_, song)| song);
         let before = self.past.pop_back();
         let any = now.is_some() || before.is_some();
+        self.looping &= before.is_none(); // the first song only starts over
+        self.again = false;
         for song in now.into_iter().chain(before) {
             self.waiting.push_front(song);
         }
@@ -463,6 +491,8 @@ impl Queue {
             back: self.now.is_some() || !self.past.is_empty(),
             toggle: self.now.is_some() && sounding,
             next: self.now.is_some(),
+            can_loop: self.now.is_some(),
+            looping: self.looping,
             paused,
             duck,
             following: false,
@@ -487,6 +517,9 @@ impl Queue {
             return "Nothing is playing. Start something with `/play`.".into();
         };
         let mut text = format!("Now: {}", now.label());
+        if self.looping {
+            text += " (looping)";
+        }
         for (i, song) in self.waiting.iter().take(SHOWN).enumerate() {
             text += &format!("\n{}. {}", i + 1, song.label());
         }
@@ -504,6 +537,9 @@ pub struct Panel {
     pub back: bool,
     pub toggle: bool,
     pub next: bool,
+    pub can_loop: bool,
+    /// The song starts again when it ends.
+    pub looping: bool,
     /// The middle button plays instead of pausing.
     pub paused: bool,
     /// Ducking is on.
@@ -518,6 +554,7 @@ pub enum Press {
     Back,
     Toggle,
     Next,
+    Loop,
     Duck,
 }
 
@@ -527,13 +564,14 @@ impl Press {
             Self::Back => "music:back",
             Self::Toggle => "music:toggle",
             Self::Next => "music:next",
+            Self::Loop => "music:loop",
             Self::Duck => "music:duck",
         }
     }
 
     /// Which button an ID means. `None`: some other feature's.
     pub fn from_id(id: &str) -> Option<Self> {
-        [Self::Back, Self::Toggle, Self::Next, Self::Duck]
+        [Self::Back, Self::Toggle, Self::Next, Self::Loop, Self::Duck]
             .into_iter()
             .find(|press| press.id() == id)
     }
@@ -835,6 +873,80 @@ mod tests {
         assert_eq!(titles(&queue), ["a", "c"]);
     }
 
+    /// a, b and c, with a playing and looping.
+    fn looping() -> (Queue, Ticket) {
+        let mut queue = Queue::default();
+        queue.add(vec![song("a"), song("b"), song("c")]);
+        let (a, _) = queue.start().unwrap();
+        queue.set_looping(None);
+        (queue, a)
+    }
+
+    #[test]
+    fn a_looping_song_starts_again_until_its_switched_off() {
+        let (mut queue, mut turn) = looping();
+        assert!(!queue.is_again(), "its first time");
+        for _ in 0..3 {
+            assert!(queue.finish(turn, false));
+            turn = queue.start().unwrap().0;
+            assert_eq!(titles(&queue), ["a", "b", "c"]);
+            assert!(queue.is_again() && queue.looping());
+        }
+        assert!(queue.past.is_empty(), "⏮ doesn't go through the repeats");
+        queue.set_looping(None);
+        queue.finish(turn, false);
+        queue.start();
+        assert_eq!(titles(&queue), ["b", "c"]);
+        assert!(!queue.is_again());
+    }
+
+    #[test]
+    fn a_skip_ends_the_loop() {
+        let (mut queue, a) = looping();
+        queue.finish(a, false);
+        queue.start();
+        queue.skip();
+        queue.start();
+        assert_eq!(titles(&queue), ["b", "c"]);
+        assert!(!queue.looping() && !queue.is_again());
+    }
+
+    #[test]
+    fn a_looping_song_that_fails_isnt_tried_again() {
+        let (mut queue, a) = looping();
+        queue.finish(a, true);
+        queue.start();
+        assert_eq!(titles(&queue), ["b", "c"]);
+        assert!(!queue.looping() && !queue.is_again());
+    }
+
+    #[test]
+    fn back_ends_the_loop_unless_the_song_only_starts_over() {
+        let (mut queue, _) = looping();
+        queue.back();
+        queue.start();
+        assert!(queue.looping(), "a is still the song");
+        queue.skip();
+        queue.start();
+        queue.set_looping(Some(true));
+        queue.back();
+        queue.start();
+        assert_eq!(titles(&queue), ["a", "b", "c"]);
+        assert!(!queue.looping());
+    }
+
+    #[test]
+    fn looping_is_shown_and_needs_a_song() {
+        let mut queue = Queue::default();
+        queue.set_looping(Some(true));
+        let panel = queue.panel(false, false, false);
+        assert!(!panel.looping && !panel.can_loop);
+        let (queue, _) = looping();
+        let panel = queue.panel(true, false, false);
+        assert!(panel.looping && panel.can_loop);
+        assert!(queue.describe().starts_with("Now: **a** (looping)\n"));
+    }
+
     #[test]
     fn only_so_many_played_songs_are_kept() {
         let mut queue = Queue::default();
@@ -869,7 +981,7 @@ mod tests {
 
     #[test]
     fn buttons_are_told_apart() {
-        for press in [Press::Back, Press::Toggle, Press::Next, Press::Duck] {
+        for press in [Press::Back, Press::Toggle, Press::Next, Press::Loop, Press::Duck] {
             assert_eq!(Press::from_id(press.id()), Some(press));
         }
         assert_eq!(Press::from_id("x:translate:1"), None);

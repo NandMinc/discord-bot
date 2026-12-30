@@ -399,6 +399,7 @@ pub async fn listen_to(
     }
     if let Some(server) = music.servers().get_mut(&guild) {
         server.queue.clear_waiting();
+        server.queue.set_looping(Some(false)); // they choose the songs now
         server.follow = Some(Follow::new(user, name.to_owned()));
     }
     let heard = playing(ctx, guild, user);
@@ -565,6 +566,14 @@ pub async fn set_duck(ctx: &serenity::Context, music: &Arc<Music>, guild: GuildI
     if let Some(call) = voice(ctx).await.and_then(|voice| voice.get(guild)) {
         deafen(&mut *call.lock().await, !on).await;
     }
+}
+
+/// Loops the song that's playing, or stops looping it.
+fn switch_loop(ctx: &serenity::Context, music: &Arc<Music>, guild: GuildId) {
+    if let Some(server) = music.servers().get_mut(&guild) {
+        server.queue.set_looping(None);
+    }
+    redraw(ctx, music, guild); // which also saves it
 }
 
 /// Skips the current song. Returns its label, or `None` when nothing was playing.
@@ -757,7 +766,7 @@ fn play(
             leave(&ctx, &music, guild).await;
             return;
         };
-        {
+        let fresh = {
             let mut call = call.lock().await;
             let mut servers = music.servers();
             let Some(server) = servers.get_mut(&guild).filter(|s| s.queue.is_current(ticket)) else {
@@ -783,9 +792,11 @@ fn play(
             server.paused = pause && track.pause().is_ok();
             server.track = Some(track);
             (server.began, server.at) = (began, began);
-        }
+            // A looping song keeps its player, instead of posting it again every time.
+            !server.queue.is_again() || server.panel.is_none_or(|(channel, _)| channel != server.text)
+        };
         fetch_early(&music, guild);
-        draw(&ctx, &music, guild, true).await;
+        draw(&ctx, &music, guild, fresh).await;
     })
 }
 
@@ -852,6 +863,7 @@ fn buttons(panel: &Panel) -> Vec<CreateActionRow> {
             })
     };
     let duck = switch(Press::Duck, "Ducking", panel.duck);
+    let repeat = switch(Press::Loop, "Loop", panel.looping).disabled(!panel.can_loop);
     let row = if panel.following {
         vec![duck]
     } else {
@@ -859,6 +871,7 @@ fn buttons(panel: &Panel) -> Vec<CreateActionRow> {
             button(Press::Back, "⏮️", panel.back),
             button(Press::Toggle, toggle, panel.toggle),
             button(Press::Next, "⏭️", panel.next),
+            repeat,
             duck,
         ]
     };
@@ -959,6 +972,7 @@ async fn on_button(ctx: &serenity::Context, music: &Arc<Music>, pressed: &sereni
         Press::Next => {
             skip(ctx, music, guild);
         }
+        Press::Loop => switch_loop(ctx, music, guild),
         Press::Duck => set_duck(ctx, music, guild, None).await,
     }
 }
@@ -1030,6 +1044,7 @@ async fn save_as_is(music: &Music, guild: GuildId) {
             },
             paused: server.paused || server.start_paused,
             duck: server.duck.is_some(),
+            looping: server.queue.looping(),
             sound: server.sound.get(),
             follow: server.follow.as_ref().map(|f| (f.user.get(), f.name.clone())),
         },
@@ -1095,6 +1110,7 @@ fn carry_on(ctx: &serenity::Context, music: &Arc<Music>) {
             if session.follow.is_none()
                 && let Some(server) = music.servers().get_mut(&guild)
             {
+                server.queue.set_looping(Some(session.looping));
                 server.start_paused = session.paused;
                 server.resume = resume;
             }
