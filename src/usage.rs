@@ -135,4 +135,51 @@ mod tests {
         let record = Record::beside("/no/such/folder/bot.db");
         record.add("m", "answer", &Ok(()), USED);
     }
+
+    /// The real services, by hand: `cargo test real_usage -- --ignored --nocapture`, with both keys in `.env`. One request of
+    /// each kind, then the record they left. About 6 cents.
+    #[tokio::test]
+    #[ignore = "asks Venice and Gemini"]
+    async fn real_usage() {
+        use crate::ai::{Model, Picture, gemini::Gemini, venice::Venice};
+        use crate::config::{DEFAULT_GEMINI_MODEL, DEFAULT_VENICE_IMAGE_MODEL, DEFAULT_VENICE_MODEL};
+        dotenvy::dotenv().ok();
+        let key = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} in .env"));
+        let dir = std::env::temp_dir().join(format!("discord-bot-real-usage-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let record = Record::beside(dir.join("bot.db").to_str().unwrap());
+        let gemini = Gemini::new(key("GEMINI_API_KEY"), DEFAULT_GEMINI_MODEL.into()).recording(record.clone());
+        let venice = Venice::new(
+            key("VENICE_API_KEY"),
+            DEFAULT_VENICE_MODEL.into(),
+            DEFAULT_VENICE_IMAGE_MODEL.into(),
+        )
+        .recording(record);
+        let draw_then_edit = async {
+            let drawing = venice.draw("a teapot", None).await.unwrap();
+            let original = Picture {
+                mime: "image/webp",
+                data: drawing.data,
+            };
+            venice.draw("make it blue", Some(&original)).await.unwrap();
+        };
+        let (a, b, c, ()) = tokio::join!(
+            gemini.generate("Be brief.", "Say hi.", &[]),
+            venice.generate("Be brief.", "Say hi.", &[]),
+            venice.search("weather in Vancouver"),
+            draw_then_edit,
+        );
+        let lines = std::fs::read_to_string(dir.join("usage.log")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        println!("{a:?}\n{b:?}\n{} pages\n{lines}", c.unwrap().len());
+        let usd: f64 = lines
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap()["usd"].as_f64().unwrap())
+            .sum();
+        assert_eq!(lines.lines().count(), 5);
+        assert!(
+            (usd - venice.take_bill()).abs() < 1e-9,
+            "the record and the budget agree"
+        );
+    }
 }
