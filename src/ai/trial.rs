@@ -13,7 +13,7 @@ use super::{AiError, Model, Picture};
 pub struct Limits {
     /// It's off from the start of this day (UTC, like Venice's own days).
     pub until: Option<NaiveDate>,
-    /// It rests for the day (UTC) once this much is spent. In dollars, as the bot counts it: a restart starts over.
+    /// It rests for the day (UTC) once this much is spent. In dollars, as the bot counts it.
     pub daily_usd: f64,
 }
 
@@ -49,6 +49,21 @@ impl<V: Model> Trial<V> {
             limits,
             state: Mutex::default(),
         }
+    }
+
+    /// With what was already spent today, before a restart (`src/usage.rs`).
+    pub fn with_spent(self, usd: f64, now: DateTime<Utc>) -> Self {
+        {
+            let mut state = self.state.lock().expect("trial lock");
+            state.day = Some(now.date_naive());
+            state.spent = usd;
+        }
+        self
+    }
+
+    /// What may be spent a day, in dollars.
+    pub fn daily_usd(&self) -> f64 {
+        self.limits.daily_usd
     }
 
     /// Whether it may be asked now.
@@ -157,6 +172,19 @@ mod tests {
         // 3 x 40 cents is over the dollar.
         assert_eq!(ask(&trial, "2027-01-05T23:59:59Z").await, None);
         assert!(ask(&trial, "2027-01-06T00:00:00Z").await.is_some());
+    }
+
+    #[tokio::test]
+    async fn what_was_spent_before_a_restart_counts() {
+        let now = "2027-01-05T20:00:00Z".parse().unwrap();
+        let trial = trial(Ok("Hi!"), None).with_spent(0.7, now);
+        assert!(ask(&trial, "2027-01-05T20:00:00Z").await.is_some());
+        assert_eq!(
+            ask(&trial, "2027-01-05T20:00:01Z").await,
+            None,
+            "70 and 40 cents is over the dollar"
+        );
+        assert!(ask(&trial, "2027-01-06T00:00:00Z").await.is_some(), "only for that day");
     }
 
     #[tokio::test]

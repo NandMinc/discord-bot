@@ -183,12 +183,13 @@ answers instead of Gemini, for everything that asks the AI, and she can look thi
   budget, key refused, out of credit, blocked, too slow (25 s), or down. After a refused key or an empty allowance it's
   tried again every hour, after other trouble every minute. People see no error; the log says why.
 - **The budget** (`VENICE_DAILY_USD`, default $8.50 a UTC day, of the key's $10) is counted by the bot from the tokens each reply reports and
-  Venice's public prices. It's in memory: a restart starts over, and what was spent on a reply that never came isn't
+  Venice's public prices. A restart carries on from the record (below). What was spent on a reply that never came isn't
   counted. The real limit is the key's own allowance.
 - **The record** (#115, `src/usage.rs`): every request to Venice or Gemini adds a line of JSON to `usage.log` beside the
   database: time, model, kind, result, tokens and dollars, never who asked or what. The numbers come with the replies, so
-  it costs nothing. Only for reading on the host: no command shows it, she isn't told about it, and the bot never reads it
-  (so a restart still starts the day's budget over). A request given up on halfway leaves no line.
+  it costs nothing. A request given up on halfway leaves no line. At startup the day's spending is read back from it. Anyone
+  can ask her about her usage, cost or budget (Nathan, Dec 31): only for a question with such a word (`asks`) are the totals
+  for today, 7 days and all time put in her prompt, so other questions cost no more.
 - **Looking things up** (`src/search.rs`): in a server she writes a hidden `SEARCH:` line, like `IMAGE:`. The bot searches
   through Venice (1 cent) and asks her again with the five pages found; up to two are named in small print. She's only told
   about it while Venice may be asked. The second answer is only shown, never acted on (no music, memory, pings): a web page

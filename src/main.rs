@@ -52,6 +52,8 @@ pub struct Data {
     pub exchanges: banter::Exchanges,
     /// Music in voice channels (`src/music/`).
     pub music: Arc<music::player::Music>,
+    /// What the AI used.
+    pub usage: usage::Record,
     /// Pictures from the web (`src/images/`).
     pub images: images::Images,
     /// How many pictures each person had drawn today.
@@ -98,8 +100,11 @@ async fn main() {
                     "Venice is asked first: {}, {:?}. {} draws.",
                     venice.model, venice.limits, venice.artist
                 );
-                let model = Venice::new(venice.api_key, venice.model, venice.artist).recording(usage);
-                ai = Some(gemini.with_trial(Trial::new(model, venice.limits)));
+                let model = Venice::new(venice.api_key, venice.model, venice.artist).recording(usage.clone());
+                let now = chrono::Utc::now();
+                let spent = usage.spent_on(now.date_naive());
+                println!("Venice: ${spent:.2} of today's budget was spent before this start.");
+                ai = Some(gemini.with_trial(Trial::new(model, venice.limits).with_spent(spent, now)));
             }
             None => println!("VENICE_API_KEY needs a GEMINI_API_KEY too, to fall back on: not used."),
         }
@@ -170,6 +175,7 @@ async fn main() {
                     cooldowns: Default::default(),
                     exchanges: Default::default(),
                     music,
+                    usage,
                     images: images::Images::new(config.serpapi_key),
                     drawings: Default::default(),
                 })

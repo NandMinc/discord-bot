@@ -113,6 +113,11 @@ impl<M: Model, V: Model> Ai<M, V> {
         }
     }
 
+    /// What the model that's asked first may spend a day, in dollars, if there is one.
+    pub fn daily_usd(&self) -> Option<f64> {
+        self.trial.as_ref().map(Trial::daily_usd)
+    }
+
     /// Whether she can look things up and draw now.
     pub fn has_extras(&self, now: DateTime<Utc>) -> bool {
         self.trial.as_ref().is_some_and(|trial| trial.is_open(now))
