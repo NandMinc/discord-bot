@@ -12,6 +12,7 @@ use tokio::sync::OnceCell;
 
 use super::{AiError, Model, Picture};
 use crate::draw::{self, Drawing};
+use crate::usage::{Record, Used};
 
 const BASE_URL: &str = "https://api.venice.ai/api/v1";
 /// Thinking counts against this too.
@@ -106,6 +107,23 @@ fn cost(reply: &Value, prices: Prices) -> f64 {
         + written * prices.cache_write
         + count(&usage["completion_tokens"]) * prices.output)
         / 1_000_000.0
+}
+
+/// The tokens a reply says it used, and what they cost.
+fn used(reply: &Value, prices: Prices) -> Used {
+    let usage = &reply["usage"];
+    let count = |value: &Value| value.as_u64().unwrap_or(0);
+    Used {
+        input: count(&usage["prompt_tokens"]),
+        cached: count(&usage["prompt_tokens_details"]["cached_tokens"]),
+        output: count(&usage["completion_tokens"]),
+        usd: cost(reply, prices),
+    }
+}
+
+/// For what has a price of its own instead of tokens.
+fn priced(usd: f64) -> Used {
+    Used { usd, ..Used::default() }
 }
 
 fn request_body(model: &str, effort: Option<&str>, system: &str, prompt: &str, pictures: &[Picture]) -> Value {
@@ -229,6 +247,7 @@ pub struct Venice {
     editing_usd: OnceCell<f64>,
     /// What was spent since it was last asked, in dollars.
     bill: Mutex<f64>,
+    usage: Record,
 }
 
 impl Venice {
@@ -246,7 +265,13 @@ impl Venice {
             drawing_usd: OnceCell::new(),
             editing_usd: OnceCell::new(),
             bill: Mutex::default(),
+            usage: Record::default(),
         }
+    }
+
+    /// Keeps a record of what it uses.
+    pub fn recording(self, usage: Record) -> Self {
+        Self { usage, ..self }
     }
 
     /// Prices and thinking, read from the list once. If that fails it's tried again with the next question.
@@ -289,6 +314,18 @@ impl Venice {
 
     /// Draws a picture, or makes a change to `original`. One that Venice blurs or flags is `Blocked`, and never returned.
     pub async fn draw(&self, what: &str, original: Option<&Picture>) -> Result<Drawing, AiError> {
+        let mut spent = 0.0;
+        let drawing = self.try_draw(what, original, &mut spent).await;
+        let (model, kind) = match original {
+            None => (self.artist.clone(), "drawing"),
+            Some(_) => (editor(&self.artist), "edit"),
+        };
+        self.usage.add(&model, kind, &drawing, priced(spent));
+        drawing
+    }
+
+    /// Puts what it cost in `spent`: a picture that's blocked afterwards is paid for too.
+    async fn try_draw(&self, what: &str, original: Option<&Picture>, spent: &mut f64) -> Result<Drawing, AiError> {
         let unreachable = |e: reqwest::Error| AiError::Unreachable(e.without_url().to_string());
         let (usd, path, body) = match original {
             None => {
@@ -312,6 +349,7 @@ impl Venice {
             return Err(classify_error(status, &body));
         }
         self.charge(usd);
+        *spent = usd;
         let headers = response.headers().clone();
         let data = response.bytes().await.map_err(unreachable)?.to_vec();
         read_drawing(|name| Some(headers.get(name)?.to_str().ok()?.to_owned()), data)
@@ -342,9 +380,11 @@ impl Venice {
     pub async fn search(&self, query: &str) -> Result<Vec<Found>, AiError> {
         let query: String = query.chars().take(MAX_QUERY_CHARS).collect();
         let body = json!({ "query": query, "limit": MAX_FOUND, "search_provider": "brave" });
-        let reply = self.post("/augment/search", &body).await?;
-        self.charge(SEARCH_USD);
-        Ok(parse_found(&reply))
+        let reply = self.post("/augment/search", &body).await;
+        let spent = if reply.is_ok() { SEARCH_USD } else { 0.0 };
+        self.charge(spent);
+        self.usage.add("brave", "search", &reply, priced(spent));
+        Ok(parse_found(&reply?))
     }
 }
 
@@ -352,9 +392,15 @@ impl Model for Venice {
     async fn generate(&self, system: &str, prompt: &str, pictures: &[Picture]) -> Result<String, AiError> {
         let about = self.about().await;
         let body = request_body(&self.model, about.effort.as_deref(), system, prompt, pictures);
-        let reply = self.post("/chat/completions", &body).await?;
-        self.charge(cost(&reply, about.prices));
-        parse_reply(&reply)
+        let reply = self.post("/chat/completions", &body).await;
+        let used = reply
+            .as_ref()
+            .map(|reply| used(reply, about.prices))
+            .unwrap_or_default();
+        self.charge(used.usd);
+        let answer = reply.and_then(|reply| parse_reply(&reply));
+        self.usage.add(&self.model, "answer", &answer, used);
+        answer
     }
 
     fn take_bill(&self) -> f64 {
@@ -395,6 +441,9 @@ mod tests {
         // 1,000 at $2, 6,000 at $0.10, 3,000 at $2.50 and 200 at $10, per million.
         let want = 0.002 + 0.0006 + 0.0075 + 0.002;
         assert!((cost(&reply, prices) - want).abs() < 1e-9, "{}", cost(&reply, prices));
+        let used = used(&reply, prices);
+        assert_eq!((used.input, used.cached, used.output), (10_000, 6_000, 200));
+        assert_eq!(used.usd, cost(&reply, prices));
         let plain =
             json!({ "usage": { "prompt_tokens": 1000, "completion_tokens": 0, "prompt_tokens_details": null } });
         assert!((cost(&plain, prices) - 0.002).abs() < 1e-9);

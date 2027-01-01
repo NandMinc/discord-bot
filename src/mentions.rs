@@ -474,6 +474,10 @@ pub async fn on_message(ctx: &serenity::Context, message: &serenity::Message, da
                 if profiles.is_some() {
                     prompt = pictures::with_profile_pictures(prompt, &whose);
                 }
+                // "How much have you cost today?" (src/usage.rs)
+                if !from_bot {
+                    prompt = data.usage.with_usage(prompt, &question, ai.daily_usd(), now).await;
+                }
                 // In a server she can also queue music she's asked for (src/music/wish.rs).
                 let prompt = if from_bot {
                     tokio::time::sleep(banter::PAUSE).await;
