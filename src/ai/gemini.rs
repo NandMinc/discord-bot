@@ -10,6 +10,7 @@ use base64::prelude::BASE64_STANDARD;
 use serde_json::{Value, json};
 
 use super::{AiError, Model, Picture};
+use crate::usage::{Record, Used};
 
 const BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 
@@ -60,6 +61,18 @@ pub fn parse_reply(body: &str) -> Result<String, AiError> {
     }
 }
 
+/// The tokens a reply says it used.
+fn used(body: &str) -> Used {
+    let body = serde_json::from_str::<Value>(body).unwrap_or_default();
+    let count = |name: &str| body["usageMetadata"][name].as_u64().unwrap_or(0);
+    Used {
+        input: count("promptTokenCount"),
+        cached: count("cachedContentTokenCount"),
+        output: count("candidatesTokenCount") + count("thoughtsTokenCount"),
+        usd: 0.0,
+    }
+}
+
 /// Why Google blocked `what`, for the log: its reason, and the topics it was worried about.
 fn blocked(what: &str, reason: &str, from: &Value) -> String {
     let ratings = from["safetyRatings"].as_array().map_or(&[][..], Vec::as_slice);
@@ -104,6 +117,7 @@ pub struct Gemini {
     http: reqwest::Client,
     api_key: String,
     model: String,
+    usage: Record,
 }
 
 impl Gemini {
@@ -112,7 +126,17 @@ impl Gemini {
             .timeout(Duration::from_secs(60))
             .build()
             .expect("an HTTP client");
-        Self { http, api_key, model }
+        Self {
+            http,
+            api_key,
+            model,
+            usage: Record::default(),
+        }
+    }
+
+    /// Keeps a record of what it uses.
+    pub fn recording(self, usage: Record) -> Self {
+        Self { usage, ..self }
     }
 }
 
@@ -128,13 +152,13 @@ impl Model for Gemini {
             .post(format!("{BASE_URL}/models/{}:generateContent", self.model))
             .header("x-goog-api-key", &self.api_key)
             .json(&request_body(system, prompt, pictures));
-        async move {
+        let ask = async move {
             let unreachable = |e: reqwest::Error| AiError::Unreachable(e.without_url().to_string());
             let response = request.send().await.map_err(unreachable)?;
             let status = response.status().as_u16();
             let body = response.text().await.map_err(unreachable)?;
             if status == 200 {
-                parse_reply(&body)
+                Ok(body)
             } else {
                 let error = classify_error(status, &body);
                 // `Failed` is logged by its caller.
@@ -143,6 +167,13 @@ impl Model for Gemini {
                 }
                 Err(error)
             }
+        };
+        async move {
+            let body = ask.await;
+            let used = body.as_deref().map(used).unwrap_or_default();
+            let answer = body.and_then(|body| parse_reply(&body));
+            self.usage.add(&self.model, "answer", &answer, used);
+            answer
         }
     }
 }
@@ -150,6 +181,20 @@ impl Model for Gemini {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_says_what_it_used_thinking_included() {
+        let body = r#"{"usageMetadata":{"promptTokenCount":900,"cachedContentTokenCount":300,"candidatesTokenCount":50,
+            "thoughtsTokenCount":20,"totalTokenCount":970}}"#;
+        let want = Used {
+            input: 900,
+            cached: 300,
+            output: 70,
+            usd: 0.0,
+        };
+        assert_eq!(used(body), want);
+        assert_eq!(used("{}"), Used::default());
+    }
 
     #[test]
     fn pictures_go_before_the_question() {

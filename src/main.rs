@@ -20,6 +20,7 @@ mod register;
 mod roles;
 mod search;
 mod time;
+mod usage;
 mod whitelist;
 mod x;
 
@@ -76,10 +77,12 @@ async fn main() {
         }
     };
     let dev_guild = config.dev_guild.map(serenity::GuildId::new);
+    let usage = usage::Record::beside(&config.database_path);
     let mut ai = match config.gemini {
         Some(gemini) => {
             println!("Mentions are answered by {}.", gemini.model);
-            Some(Ai::new(Gemini::new(gemini.api_key, gemini.model), gemini.daily_limit))
+            let model = Gemini::new(gemini.api_key, gemini.model).recording(usage.clone());
+            Some(Ai::new(model, gemini.daily_limit))
         }
         None => {
             println!("No GEMINI_API_KEY: mentions will get \"AI isn't set up\".");
@@ -95,7 +98,7 @@ async fn main() {
                     "Venice is asked first: {}, {:?}. {} draws.",
                     venice.model, venice.limits, venice.artist
                 );
-                let model = Venice::new(venice.api_key, venice.model, venice.artist);
+                let model = Venice::new(venice.api_key, venice.model, venice.artist).recording(usage);
                 ai = Some(gemini.with_trial(Trial::new(model, venice.limits)));
             }
             None => println!("VENICE_API_KEY needs a GEMINI_API_KEY too, to fall back on: not used."),

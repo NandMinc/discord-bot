@@ -53,6 +53,7 @@ and what's still open: `docs/DESIGN.md`. The repo tooling (`tools/`) stays in No
   `src/images/`: pictures from the web, for `/img` and the AI (finding them in `search.rs`).
   `src/search.rs`: looking things up on the web, while Venice is there.
   `src/draw.rs`: drawing pictures, while Venice is there.
+  `src/usage.rs`: a record of what the AI uses, in `usage.log` beside the database. The bot only writes it.
   `src/whitelist.rs`: asking for a place on the Minecraft server.
   `src/time.rs`: what time it is somewhere, each person's zone, and announced times.
   `src/pings.rs`: whom her answers may ping. `src/banter.rs`: her back-and-forth with other bots.
